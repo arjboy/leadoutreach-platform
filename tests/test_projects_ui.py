@@ -464,7 +464,7 @@ def test_search_saves_into_selected_or_active_project(win, ctx, repo, two):
     page = win.pages["search"]
     assert page.target.project_id in (a, b)                   # All projects: falls back to a real project
     ctx.set_active_project(b)
-    assert page.target.project_id == b and page.target_hint.text() == "New leads are saved here."
+    assert page.target.project_id == b and page.target_hint.text() == "New leads go here."
     page.niches.add("Dentist")
     page.cities.add("Pune")
     assert page.start(scraper_factory=ProjectScraper)

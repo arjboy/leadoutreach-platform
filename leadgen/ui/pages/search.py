@@ -258,10 +258,10 @@ class SearchPage(Page):
         self._update_target_hint()
 
     def _update_target_hint(self) -> None:
-        if self.target.project_id is None:
-            self.target_hint.setText("No project yet. You will be asked to create one when you start.")
-        else:
-            self.target_hint.setText("New leads are saved here.")
+        none = self.target.project_id is None
+        self.target_hint.setWordWrap(none)
+        self.target_hint.setText("No project yet. You will be asked to create one when you start." if none
+                                 else "New leads go here.")
 
     def _target_changed(self, _pid) -> None:
         self._update_target_hint()
