@@ -183,7 +183,19 @@ def display_family() -> str:
     return _display_family or font_family()
 
 
+_font_cache: dict[tuple[str, str | None], QFont] = {}
+_color_cache: dict[tuple[str, str], QColor] = {}
+
+
 def font(role: str = "body", family: str | None = None) -> QFont:
+    """A fresh QFont for a type-scale role (callers may mutate it)."""
+    cached = _font_cache.get((role, family))
+    if cached is None:
+        cached = _font_cache[(role, family)] = _make_font(role, family)
+    return QFont(cached)
+
+
+def _make_font(role: str, family: str | None) -> QFont:
     size, weight = TYPE[role]
     fam = family or (display_family() if role in ("display", "h1") else font_family())
     if role == "mono":
@@ -313,9 +325,13 @@ def palette(name: str | None = None) -> dict[str, str]:
 
 
 def c(key: str, alpha: float | None = None) -> QColor:
-    """Current-theme colour as QColor (optionally with alpha 0..1)."""
-    col = QColor(palette()[key])
+    """Current-theme colour as QColor (optionally with alpha 0..1). Treat the result as read-only."""
+    name = current_name()
+    col = _color_cache.get((name, key))
+    if col is None:
+        col = _color_cache[(name, key)] = QColor(PALETTES[name][key])
     if alpha is not None:
+        col = QColor(col)
         col.setAlphaF(alpha)
     return col
 

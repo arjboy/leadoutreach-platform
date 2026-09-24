@@ -269,13 +269,27 @@ class LeadDelegate(QStyledItemDelegate):
     def __init__(self, view: "LeadsView") -> None:
         super().__init__(view)
         self.view = view
+        self._fonts_for = None
+        self._f: dict[str, Any] = {}
+
+    def _fonts(self) -> dict[str, Any]:
+        """Per-theme font/metrics cache so painting a cell allocates nothing."""
+        name = theme.current_name()
+        if self._fonts_for != name:
+            strong, body, small = theme.font("body_strong"), theme.font("body"), theme.font("small")
+            tab = theme.tabular(theme.font("body"))
+            self._f = {"strong": strong, "body": body, "small": small, "tab": tab,
+                       "fm_strong": QFontMetrics(strong), "fm_body": QFontMetrics(body), "fm_tab": QFontMetrics(tab)}
+            self._fonts_for = name
+        return self._f
 
     def sizeHint(self, option, index) -> QSize:  # noqa: N802
         return QSize(COLUMNS[index.column()].width, self.ROW_H)
 
     def paint(self, p: QPainter, option: QStyleOptionViewItem, index) -> None:
         model: LeadsModel = index.model()
-        lead = index.data(LeadRole)
+        lead = model.lead_at(index.row())
+        f = self._fonts()
         r = QRectF(option.rect)
         key = COLUMNS[index.column()].key
         p.save()
@@ -299,9 +313,9 @@ class LeadDelegate(QStyledItemDelegate):
         if key == "sel":
             self._checkbox(p, QRectF(r.x() + 16, cy - 8, 16, 16), checked, index.row() == self.view.hover_row)
         elif key == "name":
-            p.setFont(theme.font("body_strong"))
+            p.setFont(f["strong"])
             p.setPen(theme.c("text"))
-            fm = QFontMetrics(p.font())
+            fm = f["fm_strong"]
             p.drawText(QRectF(x, r.y(), right - x, r.height()), Qt.AlignmentFlag.AlignVCenter,
                        fm.elidedText(lead.get("name") or "Unnamed", Qt.TextElideMode.ElideRight, int(right - x)))
         elif key in ("score", "pipeline", "status"):
@@ -324,12 +338,12 @@ class LeadDelegate(QStyledItemDelegate):
             if lead.get("rating") is not None:
                 pm = icons.pixmap("star-fill", "accent", 13, stroke=1.2)
                 p.drawPixmap(int(x), int(cy - 7), pm)
-                p.setFont(theme.tabular(theme.font("body")))
+                p.setFont(f["tab"])
                 p.setPen(theme.c("text"))
                 s = f"{lead['rating']:.1f}"
                 p.drawText(QRectF(x + 18, r.y(), 30, r.height()), Qt.AlignmentFlag.AlignVCenter, s)
                 if lead.get("reviews"):
-                    p.setFont(theme.font("small"))
+                    p.setFont(f["small"])
                     p.setPen(theme.c("text_faint"))
                     p.drawText(QRectF(x + 44, r.y(), right - x - 44, r.height()), Qt.AlignmentFlag.AlignVCenter,
                                f"({lead['reviews']:,})")
@@ -338,9 +352,9 @@ class LeadDelegate(QStyledItemDelegate):
         elif key == "website":
             dom = fmt.domain(lead.get("website"))
             if dom:
-                p.setFont(theme.font("body"))
+                p.setFont(f["body"])
                 p.setPen(theme.c("text_muted"))
-                fm = QFontMetrics(p.font())
+                fm = f["fm_body"]
                 p.drawText(QRectF(x, r.y(), right - x, r.height()), Qt.AlignmentFlag.AlignVCenter,
                            fm.elidedText(dom, Qt.TextElideMode.ElideRight, int(right - x)))
             else:
@@ -348,18 +362,20 @@ class LeadDelegate(QStyledItemDelegate):
         else:
             txt = model.display(lead, key)
             muted = key in ("created_at", "last_contacted", "email", "niche")
-            p.setFont(theme.tabular(theme.font("body")) if key == "phone" else theme.font("body"))
+            p.setFont(f["tab"] if key == "phone" else f["body"])
             p.setPen(theme.c("text_muted" if muted else "text"))
-            fm = QFontMetrics(p.font())
+            fm = f["fm_tab"] if key == "phone" else f["fm_body"]
             if txt:
-                p.drawText(QRectF(x, r.y(), right - x, r.height()), Qt.AlignmentFlag.AlignVCenter,
-                           fm.elidedText(txt, Qt.TextElideMode.ElideRight, int(right - x)))
+                w = int(right - x)
+                if fm.horizontalAdvance(txt) > w:
+                    txt = fm.elidedText(txt, Qt.TextElideMode.ElideRight, w)
+                p.drawText(QRectF(x, r.y(), right - x, r.height()), Qt.AlignmentFlag.AlignVCenter, txt)
             elif key not in ("created_at",):
                 self._faint(p, x, r, "—")
         p.restore()
 
     def _faint(self, p: QPainter, x: float, r: QRectF, text: str) -> None:
-        p.setFont(theme.font("small"))
+        p.setFont(self._fonts()["small"])
         p.setPen(theme.c("text_faint"))
         p.drawText(QRectF(x, r.y(), r.right() - x, r.height()), Qt.AlignmentFlag.AlignVCenter, text)
 

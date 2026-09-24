@@ -108,7 +108,7 @@ class Drawer(QWidget):
 
     def paintEvent(self, _e) -> None:  # noqa: N802
         p = QPainter(self)
-        col = theme.c("scrim")
-        col.setAlphaF(col.alphaF() * 0.6)
+        base = theme.c("scrim")
+        col = theme.c("scrim", base.alphaF() * 0.6)
         p.fillRect(self.rect(), col)
         p.end()

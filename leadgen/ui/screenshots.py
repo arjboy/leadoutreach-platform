@@ -117,6 +117,9 @@ def _shoot_main(ctx, win, out: Path, tag: str, populated: bool) -> list[Path]:
             sp.worker.wait(3000)
         pump(300)
         sp.toggle_log()
+        for t in list(win.toasts.toasts):
+            t.dismiss()
+        pump(300)
     st = win.pages["settings"]
     win.navigate("settings")
     for sec in ("scoring", "compliance", "data", "about"):

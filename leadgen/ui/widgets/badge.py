@@ -21,8 +21,18 @@ def role_for(kind: str, value: str) -> str:
     return "neutral"
 
 
+_cap: dict[str, object] = {}
+
+
+def _caption():
+    if "f" not in _cap:
+        _cap["f"] = theme.font("caption")
+        _cap["fm"] = QFontMetrics(_cap["f"])
+    return _cap["f"]
+
+
 def pill_width(text: str, dot: bool = True, font=None) -> int:
-    fm = QFontMetrics(font or theme.font("caption"))
+    fm = QFontMetrics(font) if font is not None and font is not _cap.get("f") else (_caption(), _cap["fm"])[1]
     return fm.horizontalAdvance(text) + (22 if dot else 14)
 
 
@@ -30,7 +40,7 @@ def paint_pill(p: QPainter, x: float, cy: float, text: str, role: str, dot: bool
                height: int = 20) -> float:
     """Paint a soft pill with optional leading dot, left-aligned at x and vertically centred on cy.
     Returns the painted width."""
-    f = theme.font("caption")
+    f = _caption()
     p.save()
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     p.setFont(f)
@@ -53,8 +63,8 @@ def paint_pill(p: QPainter, x: float, cy: float, text: str, role: str, dot: bool
 
 def paint_tag(p: QPainter, x: float, cy: float, text: str, max_right: float, height: int = 20) -> float:
     """Neutral outlined tag chip. Returns width (0 if it did not fit)."""
-    f = theme.font("caption")
-    fm = QFontMetrics(f)
+    f = _caption()
+    fm = _cap["fm"]
     w = fm.horizontalAdvance(text) + 14
     if x + w > max_right:
         return 0

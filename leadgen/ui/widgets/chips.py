@@ -105,7 +105,8 @@ class TagInput(QFrame):
         self.edit = QLineEdit()
         self.edit.setProperty("bare", True)
         self.edit.setPlaceholderText(placeholder)
-        self.edit.setMinimumWidth(140)
+        self._placeholder = placeholder
+        self.edit.setMinimumWidth(self._placeholder_w())
         self.edit.installEventFilter(self)
         self.edit.returnPressed.connect(self._commit)
         self.edit.textEdited.connect(self._on_text)
@@ -115,6 +116,9 @@ class TagInput(QFrame):
             self.set_suggestions(suggestions)
         self._restyle()
         theme.on_change(lambda *_: self._restyle(), self)
+
+    def _placeholder_w(self) -> int:
+        return max(140, self.edit.fontMetrics().horizontalAdvance(self._placeholder) + 28)
 
     def _restyle(self) -> None:
         pal = theme.palette()
@@ -187,7 +191,7 @@ class TagInput(QFrame):
 
     def _after_change(self) -> None:
         self.edit.setPlaceholderText("" if self._tags else self._placeholder)
-        self.edit.setMinimumWidth(80 if self._tags else 140)
+        self.edit.setMinimumWidth(80 if self._tags else self._placeholder_w())
         self._flow.invalidate()
         self.updateGeometry()
         self.changed.emit(list(self._tags))
