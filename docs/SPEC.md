@@ -80,3 +80,39 @@ C UI shell+theme+Leads+Dashboard+Search+Settings+wizard (works with A/B through 
 D WhatsApp session + sender + queue runner.   E Email auth (Google OAuth + SMTP) + sender.
 F Outreach page (templates editor, compose, queue view, limits) + Campaigns kanban + scheduler.
 G Packaging (PyInstaller onedir), portable verification (clean-data run), README, final QA with screenshots.
+
+## Milestone O — Outreach hardening, multi-account, privacy (owner priority: "crucial, no fault")
+Owner request: outreach sends a SET NUMBER of messages automatically via WhatsApp and Email; there must be no fault; users can
+switch between accounts, log out, and even save MULTIPLE WhatsApp sessions and multiple email accounts; the outreach section must
+state that all data is stored locally and nothing is kept by us.
+
+1. Run control: "Send next N messages" (batch size) plus the daily cap; a pre-flight check dialog before every run (account connected,
+   N, per-account caps, estimated duration with delays, first 3 merged messages, skip counts) needing an explicit "Start".
+2. NEVER double-send. Mark queue item 'sending' (durable, with attempt id) BEFORE the send call; on a crash/restart an item found in
+   'sending' becomes 'needs_review' (never auto-retried) and is shown to the user. Global contact history: don't message the same
+   phone/email again within a configurable window (default 30 days) across ALL projects and accounts unless the user overrides.
+3. Fail safe and loud: verify each WhatsApp send (outgoing bubble confirmed) and each email (provider accepted); classify errors;
+   auto-pause on consecutive failures, on session logout/QR reappearing, on send-confirm timeouts, on rate-limit/bounce signals;
+   desktop notification + persistent banner explaining why it paused; one-click resume after fixing. Every send/skip/failure is
+   written to the activity log and an exportable send log. Runner survives app restart (state in DB) and resumes only on user action
+   (or the opt-in scheduler).
+4. Multi-account WhatsApp: accounts registry (`whatsapp_accounts`: id, label, phone if detectable, created_at, last_connected,
+   status, daily_cap override); each account has its OWN persistent QtWebEngine profile dir `data/wa_profiles/<id>/`. UI: list of
+   saved accounts with status pill, "Add account" (new profile -> QR), "Switch" (make active; only one live session at a time is
+   fine), "Log out"/"Remove" (clears that profile's storage, with confirm), rename. Campaign option: single account OR rotate
+   round-robin across selected accounts with per-account daily caps/warm-up tracked separately. Migrate the existing single
+   `data/wa_profile/` into account #1 transparently.
+5. Multi-account Email: same pattern on top of email_auth (multiple Google/SMTP accounts, per-account daily caps, default account,
+   switch, sign out/remove, needs_reauth state, optional rotation). Secrets stay in Windows Credential Manager (keyring).
+6. Privacy panel (top of Outreach section + Settings > About): plain-language notice — "Everything is stored locally on this
+   computer (leads, messages, projects, accounts, settings) in the LeadGen data folder. LeadGen has no servers, no user account, no
+   analytics or tracking, and we never receive, keep or sell your data. Data leaves your computer only when YOU search Google Maps
+   or send messages through your own WhatsApp/email accounts. Email passwords/tokens are kept in Windows Credential Manager.
+   WhatsApp login sessions are saved inside the data folder — never share or zip that folder." The app must actually match this
+   claim: no telemetry, no crash-report uploads, no update pings unless the user opts in (verify by auditing all network calls
+   and listing them in docs/PRIVACY.md).
+7. Honest limits shown in UI and README: WhatsApp Web automation can be restricted by WhatsApp and can break when WhatsApp changes
+   its page; email providers cap sending; the app is engineered to fail safe, not to guarantee delivery.
+8. Tests: crash-recovery ('sending' -> needs_review, no resend), contact-history window, rotation and per-account caps with fakes,
+   auto-pause triggers, account registry/migration, log-out clears only that profile, privacy audit test (grep for outbound network
+   calls in the codebase against an allow-list), pre-flight numbers.
