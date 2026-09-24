@@ -88,3 +88,11 @@ test('serial queue never overlaps and survives failures', async () => {
   assert.equal(maxRunning, 1);
   assert.deepEqual(res.map((r) => r.status), ['fulfilled', 'rejected', 'fulfilled', 'fulfilled']);
 });
+
+test('version rejected (405) is its own decision, never a blind retry', () => {
+  const d = decideReconnect(CODE.versionRejected, { attempts: 0 });
+  assert.equal(d.action, 'version_rejected');
+  assert.equal(d.delayMs, 0);
+  assert.match(d.detail, /one-time/);
+  assert.equal(CODE.versionRejected, 405);
+});

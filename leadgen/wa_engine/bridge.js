@@ -23,7 +23,7 @@
  */
 import http from 'node:http';
 import path from 'node:path';
-import { mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { timingSafeEqual } from 'node:crypto';
 import pino from 'pino';
 import {
@@ -49,16 +49,38 @@ function log(level, event, fields = {}) {
 }
 const baileysLogger = pino({ level: 'warn' }, { write: (line) => { try { process.stderr.write(redactLine(String(line))); } catch { /* */ } } });
 
-// ---------------------------------------------------------------- baileys version (bounded network fetch)
-let cachedVersion = null;
+// ---------------------------------------------------------------- WhatsApp Web version
+// PRIVACY: the version number LeadGen presents to WhatsApp is PINNED (wa_version.json, else the Baileys default that
+// ships in node_modules). LeadGen never asks GitHub for a newer one on its own. The lookup
+// (raw.githubusercontent.com, via Baileys' fetchLatestBaileysVersion) happens ONLY as an explicit fallback:
+//   - the user pressed "Allow a one-time version lookup" (connect body {fetchVersion: true}), or
+//   - the user opted in to the automatic fallback (connect body {versionFallback: 'auto'}) AND WhatsApp answered
+//     the connection with 405 (version rejected).
+function loadPinned() {
+  try {
+    const raw = JSON.parse(readFileSync(new URL('./wa_version.json', import.meta.url), 'utf8'));
+    if (Array.isArray(raw.version) && raw.version.length === 3 && raw.version.every((n) => Number.isInteger(n))) return raw.version;
+  } catch { /* fall through to the library default */ }
+  return null;
+}
+const PINNED_VERSION = loadPinned();
+let cachedVersion = null; // only ever set by an explicit lookup
 async function resolveVersion() {
   try {
+    log('info', 'version_lookup', { reason: 'explicit fallback' });
     const { version } = await withTimeout(fetchLatestBaileysVersion(), 8000, 'version fetch');
     cachedVersion = version;
   } catch (e) {
     log('warn', 'version_fetch_failed', { detail: String(e?.message || e), cached: !!cachedVersion });
   }
   return cachedVersion;
+}
+async function versionFor(a) {
+  if (a.fetchVersion) {
+    const v = await resolveVersion();
+    if (v) return v;
+  }
+  return cachedVersion || PINNED_VERSION;   // null = the library's bundled default (still no network)
 }
 
 // ---------------------------------------------------------------- accounts
@@ -71,7 +93,7 @@ function getAccount(id) {
     a = {
       id, authDir: null, state: 'logged_out', qr: null, phone: '', name: '', detail: '', pairCode: null,
       sock: null, gen: 0, attempts: 0, timer: null, wantConnected: false, sawQr: false, pairWaiters: [],
-      pendingPair: null, enqueue: createSerialQueue(), receipts: new RingMap(2000), inbox: new SeqRing(500),
+      pendingPair: null, fetchVersion: false, versionAuto: false, versionOutdated: false, enqueue: createSerialQueue(), receipts: new RingMap(2000), inbox: new SeqRing(500),
       jidCache: new RingMap(2000), sentIds: new RingMap(2000), lastSendAt: 0,
     };
     accounts.set(id, a);
@@ -81,7 +103,7 @@ function getAccount(id) {
 
 function statusOf(a) {
   return { id: a.id, state: a.state, qr: a.qr, phone: a.phone, name: a.name, detail: a.detail,
-    pairCode: a.pairCode, hasAuth: !!a.authDir };
+    pairCode: a.pairCode, hasAuth: !!a.authDir, versionOutdated: !!a.versionOutdated };
 }
 
 function setState(a, state, detail = '') {
@@ -112,7 +134,7 @@ async function startSocket(a) {
   if (a.state !== 'qr' && a.state !== 'pairing') setState(a, 'connecting', 'Connecting to WhatsApp...');
   mkdirSync(a.authDir, { recursive: true });
   const { state, saveCreds } = await useMultiFileAuthState(a.authDir);
-  const version = await resolveVersion();
+  const version = await versionFor(a);
   if (gen !== a.gen) return; // superseded while awaiting
   const sock = makeWASocket({
     ...(version ? { version } : {}),
@@ -194,6 +216,19 @@ function onClose(a, gen, err) {
     a.wantConnected = false;
     wipeAuth(a);
     setState(a, 'logged_out', d.detail);
+    return;
+  }
+  if (d.action === 'version_rejected') {
+    if (a.versionAuto && !a.fetchVersion) {          // the user opted in to the automatic GitHub fallback
+      a.fetchVersion = true;
+      a.wantConnected = true;
+      setState(a, 'connecting', 'WhatsApp rejected the built-in version - looking up the current one once...');
+      a.timer = setTimeout(() => { a.timer = null; startSocket(a).catch((e) => onStartFailure(a, e)); }, 500);
+      return;
+    }
+    a.wantConnected = false;
+    a.versionOutdated = true;
+    setState(a, 'error', d.detail);
     return;
   }
   if (d.action === 'error') {
@@ -278,6 +313,9 @@ async function opConnect(id, body) {
   a.authDir = path.resolve(authDir);
   a.attempts = 0;
   a.sawQr = false;
+  a.versionOutdated = false;
+  a.fetchVersion = body?.fetchVersion === true;          // explicit, user-approved GitHub lookup for this connect
+  a.versionAuto = body?.versionFallback === 'auto';      // user opted in to the automatic fallback
   setState(a, 'starting', 'Starting...');
   startSocket(a).catch((e) => onStartFailure(a, e));
   return statusOf(a);

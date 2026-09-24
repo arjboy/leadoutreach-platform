@@ -23,6 +23,7 @@ export function digitsOf(jidOrNumber) {
 export const CODE = {
   loggedOut: 401, forbidden: 403, timedOut: 408, badSession: 500, connectionClosed: 428,
   connectionReplaced: 440, multideviceMismatch: 411, restartRequired: 515, unavailable: 503,
+  versionRejected: 405,   // WhatsApp refuses the client version we present (our pinned version went stale)
 };
 
 /**
@@ -44,6 +45,11 @@ export function decideReconnect(code, { attempts = 0, inQrPhase = false } = {}) 
   if (code === CODE.forbidden) {
     return { action: 'error', delayMs: 0, bumpAttempts: false,
       detail: 'WhatsApp refused this connection (the number may be restricted or banned).' };
+  }
+  if (code === CODE.versionRejected) {
+    return { action: 'version_rejected', delayMs: 0, bumpAttempts: false,
+      detail: "WhatsApp did not accept the WhatsApp Web version number built into LeadGen. Allow a one-time "
+        + "lookup of the current number (GitHub) to retry." };
   }
   if (code === CODE.multideviceMismatch) {
     return { action: 'error', delayMs: 0, bumpAttempts: false,
