@@ -93,9 +93,9 @@ class SearchPage(Page):
             nl.addWidget(label("The search engine isn't installed in this build, so searches can't run yet. "
                                "Everything else works.", None, wrap=True), 1)
             form.add(note)
-        form.add(label("Saving to", "caption"))
         target_row = QHBoxLayout()
         target_row.setSpacing(10)
+        target_row.addWidget(label("Saving to", "small"))
         self.target = ProjectSelector(ctx)
         self.target.changed.connect(self._target_changed)
         target_row.addWidget(self.target)

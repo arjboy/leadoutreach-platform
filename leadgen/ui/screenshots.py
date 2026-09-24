@@ -9,7 +9,8 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, QEventLoop
+from PySide6.QtCore import QCoreApplication, QEventLoop, QPoint
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QApplication, QWidget
 
 from . import theme
@@ -74,7 +75,7 @@ def _shoot_main(ctx, win, out: Path, tag: str, populated: bool) -> list[Path]:
     shots: list[Path] = []
     win.resize(*SIZE)
     win.show()
-    for key in ("dashboard", "search", "leads", "settings"):
+    for key in ("dashboard", "projects", "search", "leads", "settings"):
         win.navigate(key)
         settle(ctx)
         shots.append(grab(win, out / f"{tag}-{key}.png"))
@@ -152,6 +153,110 @@ def _shoot_main(ctx, win, out: Path, tag: str, populated: bool) -> list[Path]:
     return shots
 
 
+def grab_over(win: QWidget, overlay: QWidget, path: Path) -> Path:
+    """Main window grab with a separate top-level overlay (dialog / menu) composited at its screen position."""
+    pump(200)
+    base = win.grab()
+    off = overlay.mapToGlobal(QPoint(0, 0)) - win.mapToGlobal(QPoint(0, 0))
+    p = QPainter(base)
+    p.drawPixmap(off, overlay.grab())
+    p.end()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    base.save(str(path))
+    return path
+
+
+def seed_projects(repo) -> dict[str, int]:
+    """Four sample projects (one archived) with leads spread across them. Returns name -> id."""
+    from ..devtools import populate
+
+    ids = {
+        "Restaurants": repo.create_project(
+            "Restaurants for Spice Route", "Spice Route Group",
+            "Independent restaurants and cafes in Pune, Mumbai and Goa that could use online ordering."),
+        "Dental": repo.create_project("Dental clinics", "Smile Studio",
+                                      "Clinics with no website or a Google rating under four."),
+        "Fitness": repo.create_project("Gyms and yoga studios", "FitHub", "Boutique fitness studios in big cities."),
+        "Photographers": repo.create_project("Wedding photographers", "Lumen Weddings",
+                                             "Spring campaign, wrapped up in March."),
+    }
+    populate(repo, 1400, seed=7, project_id=ids["Restaurants"])
+    populate(repo, 620, seed=8, project_id=ids["Dental"])
+    populate(repo, 310, seed=9, project_id=ids["Fitness"])
+    populate(repo, 140, seed=10, project_id=ids["Photographers"], days=200)
+    with repo.db.transaction() as c:
+        for key, niche in (("Restaurants", "Restaurant"), ("Dental", "Dentist"), ("Fitness", "Gym"),
+                           ("Photographers", "Photographer")):
+            c.execute("UPDATE leads SET niche = ? WHERE project_id = ?", (niche, ids[key]))
+    repo.archive_project(ids["Photographers"])
+    repo.set_active_project_id(ids["Restaurants"])
+    return ids
+
+
+def _shoot_projects(ctx, win, out: Path, mode: str, ids: dict[str, int]) -> list[Path]:
+    from .project_dialogs import ProjectDialog, ProjectPickerDialog
+
+    shots: list[Path] = []
+    win.resize(*SIZE)
+    win.show()
+    ctx.set_active_project(ids["Restaurants"])
+    win.navigate("projects")
+    win.pages["projects"].archived_btn.setChecked(True)
+    settle(ctx)
+    shots.append(grab(win, out / f"{mode}-projects-grid.png"))
+    win.navigate("dashboard")
+    settle(ctx)
+    shots.append(grab(win, out / f"{mode}-projects-dashboard.png"))
+    win.navigate("leads")
+    settle(ctx)
+    shots.append(grab(win, out / f"{mode}-projects-leads.png"))
+    win.navigate("search")
+    settle(ctx)
+    shots.append(grab(win, out / f"{mode}-projects-search.png"))
+    # switcher dropdown
+    sw = win.topbar.project_switcher
+    sw.open_menu()
+    pump(250)
+    shots.append(grab_over(win, sw.menu, out / f"{mode}-projects-switcher.png"))
+    sw.menu.hide()
+    # all projects + project column + drawer with the project chip
+    ctx.set_active_project(None)
+    win.navigate("leads")
+    settle(ctx)
+    shots.append(grab(win, out / f"{mode}-projects-leads-all.png"))
+    leads = win.pages["leads"]
+    leads.model.set_checked(leads.model.ids[1:5])
+    settle(ctx)
+    shots.append(grab(win, out / f"{mode}-projects-leads-bulk.png"))
+    dlg = ProjectPickerDialog(win, ctx, "Move to project",
+                              "4 leads will move. Leads that already exist in the destination are merged into "
+                              "the existing ones.", "Move", exclude=[])
+    dlg.choose(ids["Dental"])
+    dlg.show()
+    shots.append(grab_over(win, dlg, out / f"{mode}-projects-move-dialog.png"))
+    dlg.close()
+    leads.model.clear_checked()
+    if leads.model.ids:
+        leads.open_detail(leads.model.ids[0])
+        win.drawer._anim.setDuration(1)
+        settle(ctx)
+        shots.append(grab(win, out / f"{mode}-projects-drawer.png"))
+        win.drawer.close_drawer()
+        settle(ctx)
+    # new project dialog with the duplicate-name error
+    nd = ProjectDialog(win, ctx)
+    nd.name.setText("Dental clinics")
+    nd.client.setText("Smile Studio")
+    nd.description.setPlainText("Clinics with no website.")
+    nd.submit()
+    nd.show()
+    shots.append(grab_over(win, nd, out / f"{mode}-projects-new-dialog.png"))
+    nd.close()
+    ctx.set_active_project(ids["Restaurants"])
+    settle(ctx)
+    return shots
+
+
 def run(out_dir: str) -> list[Path]:
     from ..db.repo import Repo
     from .app import create_app
@@ -172,6 +277,10 @@ def run(out_dir: str) -> list[Path]:
     empty_repo = Repo(Path(tmp.name) / "leadgen.db")
     empty_repo.set_setting("first_run_done", "1")
     empty_repo.set_setting("user_name", "Arth Sharma")
+    proj_repo = Repo(Path(tmp.name) / "projects.db")
+    proj_repo.set_setting("first_run_done", "1")
+    proj_repo.set_setting("user_name", "Arth Sharma")
+    proj_ids = seed_projects(proj_repo)
     try:
         for mode in ("dark", "light"):
             tm.set_mode(mode)
@@ -187,12 +296,20 @@ def run(out_dir: str) -> list[Path]:
                 win.close()
                 win.deleteLater()
                 pump(100)
+            proj_repo.set_setting("theme", mode)
+            pctx = AppContext(proj_repo)
+            pwin = MainWindow(pctx)
+            shots += _shoot_projects(pctx, pwin, out, mode, proj_ids)
+            pctx.wait_all(3000)
+            pwin.close()
+            pwin.deleteLater()
+            pump(100)
             # first-run wizard
             wctx = AppContext(empty_repo)
             wiz = Wizard(wctx)
             wiz.resize(1100, 700)
             wiz.show()
-            for i, name in ((0, "welcome"), (1, "name"), (3, "theme"), (4, "chrome"), (5, "done")):
+            for i, name in ((0, "welcome"), (1, "name"), (3, "project"), (4, "theme"), (5, "chrome"), (6, "done")):
                 if i == 1:
                     wiz.name.setText("Arth Sharma")
                 wiz._show(i)
@@ -202,6 +319,7 @@ def run(out_dir: str) -> list[Path]:
             wiz.deleteLater()
             pump(100)
     finally:
+        proj_repo.close()
         empty_repo.close()
         repo.close()
         tmp.cleanup()

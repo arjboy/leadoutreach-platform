@@ -46,7 +46,7 @@ COLUMNS: list[Column] = [
     Column("phone", "Phone", 150, "phone_norm"),
     Column("city", "City", 120, "city"),
     Column("niche", "Niche", 130, "niche"),
-    Column("project", "Project", 150, "project_name", default=False),   # shown only in "All projects"
+    Column("project", "Project", 190, "project_name", default=False),   # shown only in "All projects"
     Column("rating", "Rating", 104, "rating"),
     Column("score", "Score", 96, "score"),
     Column("pipeline", "Pipeline", 116, "pipeline"),

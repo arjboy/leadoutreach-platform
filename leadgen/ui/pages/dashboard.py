@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QStackedWidget, 
 
 from .. import fmt, icons, theme
 from ..widgets.base import ElidedLabel, LayoutButton
-from ..widgets.project import ALL_PROJECTS, ProjectChip
+from ..widgets.project import ALL_PROJECTS
 from ..widgets import (
     AreaChart, BarList, Card, EmptyState, FunnelChart, Segmented, Skeleton, StatCard, button, label,
 )
@@ -179,9 +179,6 @@ class DashboardPage(Page):
         imp.clicked.connect(lambda: ctx.navigate("leads", action="import"))
         find = button("Find leads", "search", "primary")
         find.clicked.connect(lambda: ctx.navigate("search"))
-        self.scope_chip = ProjectChip(ALL_PROJECTS, None)
-        self.header_actions.addWidget(self.scope_chip, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.header_actions.addSpacing(6)
         self.header_actions.addWidget(imp)
         self.header_actions.addWidget(find)
         self.header_buttons = (imp, find)
@@ -206,8 +203,9 @@ class DashboardPage(Page):
 
     def _sync_scope(self) -> None:
         pr = self.ctx.active_project()
-        self.scope_chip.set(pr["name"] if pr else ALL_PROJECTS, pr["color"] if pr else None)
         name = pr["name"] if pr else None
+        self._scope = name or ALL_PROJECTS
+        self._greet()
         self.empty.title.setText(f"No leads in {name} yet" if name else "Find your first leads")
 
     def _greet(self) -> None:
@@ -215,7 +213,8 @@ class DashboardPage(Page):
         h = datetime.now().hour
         part = "morning" if h < 12 else "afternoon" if h < 17 else "evening"
         self.title_label.setText(f"Good {part}, {name[0]}" if name else f"Good {part}")
-        self.subtitle_label.setText(datetime.now().strftime("%A, %d %B").replace(" 0", " "))
+        self.subtitle_label.setText(datetime.now().strftime("%A, %d %B").replace(" 0", " ")
+                                    + f"  ·  {getattr(self, '_scope', ALL_PROJECTS)}")
         self.subtitle_label.show()
 
     def _build_loading(self) -> QWidget:

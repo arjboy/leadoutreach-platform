@@ -209,8 +209,10 @@ def _projects_menu(menu: QMenu, projects, current: int | None, on_pick: Callable
     menu.clear()
     for pr in projects:
         a = menu.addAction(dot_icon(pr["color"]), pr["name"])
-        a.setCheckable(True)
-        a.setChecked(pr["id"] == current)
+        if pr["id"] == current:
+            f = a.font()
+            f.setBold(True)
+            a.setFont(f)
         a.triggered.connect(lambda _=False, pid=pr["id"]: on_pick(pid))
     if not projects:
         a = menu.addAction("No projects yet")
@@ -218,8 +220,10 @@ def _projects_menu(menu: QMenu, projects, current: int | None, on_pick: Callable
     if all_option:
         menu.addSeparator()
         a = menu.addAction(icons.icon("layers", "text_muted", 14), ALL_PROJECTS)
-        a.setCheckable(True)
-        a.setChecked(current is None)
+        if current is None:
+            f = a.font()
+            f.setBold(True)
+            a.setFont(f)
         a.triggered.connect(lambda _=False: on_pick(None))
     if on_new or on_manage:
         menu.addSeparator()

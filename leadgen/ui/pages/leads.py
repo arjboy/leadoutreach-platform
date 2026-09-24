@@ -19,7 +19,6 @@ from ..project_dialogs import ALL, ProjectPickerDialog
 from ..widgets import (
     ConfirmDialog, EmptyState, PromptDialog, Skeleton, apply_shadow, button, label,
 )
-from ..widgets.project import ALL_PROJECTS, ProjectChip
 from ..widgets.base import popup_menu
 from ..widgets.command_palette import Command
 from ..widgets.topbar import SearchField
@@ -177,9 +176,6 @@ class LeadsPage(Page):
         exp.clicked.connect(self.export_dialog)
         find = button("Find leads", "search", "primary")
         find.clicked.connect(lambda: ctx.navigate("search"))
-        self.scope_chip = ProjectChip(ALL_PROJECTS, None)
-        self.header_actions.addWidget(self.scope_chip, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.header_actions.addSpacing(6)
         for b in (imp, exp, find):
             self.header_actions.addWidget(b)
 
@@ -288,7 +284,6 @@ class LeadsPage(Page):
     def _sync_project(self) -> None:
         """Header chip, Project column (only in All projects) and empty-state copy follow the active project."""
         pr = self.ctx.active_project()
-        self.scope_chip.set(pr["name"] if pr else ALL_PROJECTS, pr["color"] if pr else None)
         self.no_leads.title.setText(f"No leads in {pr['name']} yet" if pr else "No leads yet")
         self.view.setColumnHidden(COL_INDEX["project"], pr is not None)
         self._project_name = pr["name"] if pr else None

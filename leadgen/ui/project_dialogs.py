@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
     QRadioButton, QVBoxLayout, QWidget,
 )
 
-from . import theme
+from . import icons, theme
 from .widgets import StyledDialog, button, label
 from .widgets.project import ALL_PROJECTS, ColorPalette, _Dot, dot_icon
 
@@ -65,7 +65,7 @@ class ProjectDialog(StyledDialog):
 
     def _on_text(self, text: str) -> None:
         self.ok_btn.setEnabled(bool(text.strip()))
-        if self.error.isVisible():
+        if not self.error.isHidden():
             self.error.hide()
             self.adjustSize()
 
@@ -105,9 +105,19 @@ class _Row(QWidget):
         t = label(name, None)
         t.setStyleSheet("font-weight: 500; background: transparent;")
         lay.addWidget(t, 1)
-        c = label(count, "faint")
-        c.setStyleSheet("background: transparent;")
-        lay.addWidget(c)
+        self.count = label(count, "faint")
+        self.count.setStyleSheet("background: transparent;")
+        lay.addWidget(self.count)
+        self.tick = QLabel()
+        self.tick.setFixedSize(16, 16)
+        self.tick.setStyleSheet("background: transparent;")
+        self.tick.setPixmap(icons.pixmap("check-circle", "accent_text", 16))
+        theme.on_change(lambda *_: self.tick.setPixmap(icons.pixmap("check-circle", "accent_text", 16)), self.tick)
+        self.tick.hide()
+        lay.addWidget(self.tick)
+
+    def set_selected(self, on: bool) -> None:
+        self.tick.setVisible(on)
 
 
 class ProjectPickerDialog(StyledDialog):
@@ -174,6 +184,10 @@ class ProjectPickerDialog(StyledDialog):
     def _on_select(self) -> None:
         it = self.list.currentItem()
         self.selected = it.data(Qt.ItemDataRole.UserRole) if it else None
+        for i in range(self.list.count()):
+            row = self.list.itemWidget(self.list.item(i))
+            if isinstance(row, _Row):
+                row.set_selected(self.list.item(i) is it)
         self.ok_btn.setEnabled(it is not None)
 
     def _new(self) -> None:
