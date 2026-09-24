@@ -169,7 +169,121 @@ CREATE TABLE whatsapp_accounts (
 );
 """
 
-MIGRATIONS: list[tuple[int, str]] = [(1, _V1), (2, _V2), (3, _V3)]
+
+# v4 (Milestone O - outreach hardening): durable send markers + 'needs_review', contact history, WhatsApp
+# verification flags, schedules. SQLite cannot alter a CHECK constraint, so outreach_queue is rebuilt.
+_V4 = """
+CREATE TABLE outreach_queue_v4 (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+  channel TEXT NOT NULL CHECK (channel IN ('whatsapp','email')),
+  template_id INTEGER REFERENCES templates(id) ON DELETE SET NULL,
+  body TEXT NOT NULL DEFAULT '',
+  subject TEXT NOT NULL DEFAULT '',
+  scheduled_at TEXT,
+  status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (status IN ('pending','sending','sent','failed','skipped','needs_review')),
+  error TEXT NOT NULL DEFAULT '',
+  sent_at TEXT,
+  campaign_id INTEGER REFERENCES campaigns(id) ON DELETE SET NULL,
+  attempt_id TEXT NOT NULL DEFAULT '',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  account_id TEXT NOT NULL DEFAULT '',
+  error_code TEXT NOT NULL DEFAULT '',
+  override_history INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL DEFAULT ''
+);
+INSERT INTO outreach_queue_v4(id, lead_id, channel, template_id, body, subject, scheduled_at, status, error, sent_at,
+                              campaign_id, attempts, created_at, updated_at)
+  SELECT id, lead_id, channel, template_id, body, subject, scheduled_at, status, error, sent_at, campaign_id,
+         CASE WHEN status IN ('sent','failed','sending') THEN 1 ELSE 0 END,
+         COALESCE(sent_at, datetime('now')), COALESCE(sent_at, datetime('now'))
+  FROM outreach_queue;
+DROP TABLE outreach_queue;
+ALTER TABLE outreach_queue_v4 RENAME TO outreach_queue;
+CREATE INDEX ix_queue_status ON outreach_queue(status, scheduled_at);
+CREATE INDEX ix_queue_lead ON outreach_queue(lead_id);
+CREATE INDEX ix_queue_campaign ON outreach_queue(campaign_id);
+CREATE INDEX ix_queue_account ON outreach_queue(account_id, status);
+
+-- One row per real send attempt, keyed by WHO was contacted (phone / email), not by lead row: the same business
+-- can exist in several projects, and a deleted lead must not become "fresh" again.
+CREATE TABLE contact_history (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  lead_id INTEGER,
+  channel TEXT NOT NULL CHECK (channel IN ('whatsapp','email')),
+  target TEXT NOT NULL,
+  account_id TEXT NOT NULL DEFAULT '',
+  ts TEXT NOT NULL,
+  result TEXT NOT NULL CHECK (result IN ('sent','failed','needs_review')),
+  queue_id INTEGER,
+  campaign_id INTEGER,
+  project_id INTEGER,
+  error TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX ix_hist_target ON contact_history(target, ts);
+CREATE INDEX ix_hist_lead ON contact_history(lead_id);
+CREATE INDEX ix_hist_account_day ON contact_history(channel, account_id, ts);
+CREATE UNIQUE INDEX ux_hist_queue ON contact_history(queue_id) WHERE queue_id IS NOT NULL;
+INSERT INTO contact_history(lead_id, channel, target, account_id, ts, result, queue_id, campaign_id, project_id)
+  SELECT q.lead_id, q.channel,
+         CASE WHEN q.channel = 'whatsapp' THEN l.phone_norm ELSE lower(trim(l.email)) END,
+         '', COALESCE(q.sent_at, datetime('now')), 'sent', q.id, q.campaign_id, l.project_id
+  FROM outreach_queue q JOIN leads l ON l.id = q.lead_id
+  WHERE q.status = 'sent'
+    AND (CASE WHEN q.channel = 'whatsapp' THEN l.phone_norm ELSE lower(trim(l.email)) END) != '';
+
+ALTER TABLE leads ADD COLUMN wa_verified INTEGER;
+ALTER TABLE leads ADD COLUMN wa_verified_at TEXT;
+
+CREATE TABLE schedules (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  kind TEXT NOT NULL DEFAULT 'weekly' CHECK (kind IN ('weekly','once','cron')),
+  time_hhmm TEXT NOT NULL DEFAULT '10:00',
+  weekdays TEXT NOT NULL DEFAULT '0,1,2,3,4',
+  run_at TEXT NOT NULL DEFAULT '',
+  cron_expr TEXT NOT NULL DEFAULT '',
+  channel TEXT NOT NULL CHECK (channel IN ('whatsapp','email')),
+  accounts TEXT NOT NULL DEFAULT '[]',
+  rotate INTEGER NOT NULL DEFAULT 0,
+  project_id INTEGER,
+  campaign_id INTEGER,
+  template_id INTEGER,
+  source_mode TEXT NOT NULL DEFAULT 'queue',
+  source_filters TEXT NOT NULL DEFAULT '{}',
+  count INTEGER NOT NULL DEFAULT 10,
+  max_per_run INTEGER NOT NULL DEFAULT 0,
+  delay_min INTEGER NOT NULL DEFAULT 45,
+  delay_max INTEGER NOT NULL DEFAULT 120,
+  quiet_start INTEGER NOT NULL DEFAULT 21,
+  quiet_end INTEGER NOT NULL DEFAULT 9,
+  respect_quiet INTEGER NOT NULL DEFAULT 1,
+  missed_policy TEXT NOT NULL DEFAULT 'run_late' CHECK (missed_policy IN ('run_late','skip')),
+  grace_minutes INTEGER NOT NULL DEFAULT 60,
+  last_slot TEXT NOT NULL DEFAULT '',
+  last_run_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE schedule_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  schedule_id INTEGER NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
+  planned_at TEXT NOT NULL DEFAULT '',
+  started_at TEXT,
+  finished_at TEXT,
+  trigger TEXT NOT NULL DEFAULT 'schedule',
+  status TEXT NOT NULL DEFAULT 'running',
+  sent INTEGER NOT NULL DEFAULT 0,
+  failed INTEGER NOT NULL DEFAULT 0,
+  skipped INTEGER NOT NULL DEFAULT 0,
+  reason TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX ix_sched_runs ON schedule_runs(schedule_id, id);
+"""
+
+MIGRATIONS: list[tuple[int, str]] = [(1, _V1), (2, _V2), (3, _V3), (4, _V4)]
 
 
 def current_version(db: Database) -> int:

@@ -626,12 +626,14 @@ class Repo:
     # ---- outreach queue ----
     def add_queue_item(self, lead_id: int, channel: str, body: str, subject: str = "",
                        template_id: int | None = None, scheduled_at: str | None = None,
-                       campaign_id: int | None = None) -> int:
+                       campaign_id: int | None = None, override_history: bool = False) -> int:
+        now = _now()
         with self.db.transaction() as c:
             return int(c.execute(
                 "INSERT INTO outreach_queue(lead_id, channel, template_id, body, subject, scheduled_at, status, "
-                "campaign_id) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)",
-                (lead_id, channel, template_id, body or "", subject or "", scheduled_at, campaign_id),
+                "campaign_id, override_history, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)",
+                (lead_id, channel, template_id, body or "", subject or "", scheduled_at, campaign_id,
+                 1 if override_history else 0, now, now),
             ).lastrowid)
 
     def get_queue_item(self, item_id: int) -> sqlite3.Row | None:
@@ -666,28 +668,35 @@ class Repo:
         return {r["status"]: r["n"] for r in
                 self._q(f"SELECT status, COUNT(*) AS n FROM outreach_queue{where} GROUP BY status", p)}
 
-    def next_due_queue_item(self, channel: str, now: str) -> sqlite3.Row | None:
+    def next_due_queue_item(self, channel: str, now: str, campaign_id: int | None = None) -> sqlite3.Row | None:
         """Oldest pending item that is due (scheduled_at NULL = as soon as possible)."""
+        cc, cp = ("", []) if campaign_id is None else (" AND campaign_id = ?", [int(campaign_id)])
         return self._one(
             "SELECT * FROM outreach_queue WHERE channel = ? AND status = 'pending' "
-            "AND (scheduled_at IS NULL OR scheduled_at <= ?) "
-            "ORDER BY (scheduled_at IS NOT NULL), scheduled_at, id LIMIT 1", (channel, now))
+            f"AND (scheduled_at IS NULL OR scheduled_at <= ?){cc} "
+            "ORDER BY (scheduled_at IS NOT NULL), scheduled_at, id LIMIT 1", (channel, now, *cp))
 
-    def next_scheduled_at(self, channel: str) -> str | None:
-        row = self._one("SELECT MIN(scheduled_at) AS s FROM outreach_queue WHERE channel = ? AND status = 'pending'",
-                        (channel,))
+    def next_scheduled_at(self, channel: str, campaign_id: int | None = None) -> str | None:
+        cc, cp = ("", []) if campaign_id is None else (" AND campaign_id = ?", [int(campaign_id)])
+        row = self._one("SELECT MIN(scheduled_at) AS s FROM outreach_queue WHERE channel = ? AND status = 'pending'"
+                        + cc, (channel, *cp))
         return row["s"] if row else None
 
-    def claim_queue_item(self, item_id: int) -> bool:
-        """Atomically move pending -> sending. False if someone else changed it first."""
+    def claim_queue_item(self, item_id: int, attempt_id: str = "", account_id: str | int = "") -> bool:
+        """Durable send marker: atomically move pending -> sending (with an attempt id and the account that will
+        send it) BEFORE the send call. False if someone else changed the item first."""
         with self.db.transaction() as c:
-            return c.execute("UPDATE outreach_queue SET status = 'sending' WHERE id = ? AND status = 'pending'",
-                             (item_id,)).rowcount == 1
+            return c.execute(
+                "UPDATE outreach_queue SET status = 'sending', attempts = attempts + 1, attempt_id = ?, "
+                "account_id = ?, updated_at = ? WHERE id = ? AND status = 'pending'",
+                (attempt_id or "", str(account_id or ""), _now(), item_id)).rowcount == 1
 
-    def set_queue_status(self, item_id: int, status: str, error: str = "", sent_at: str | None = None) -> None:
+    def set_queue_status(self, item_id: int, status: str, error: str = "", sent_at: str | None = None,
+                         error_code: str | None = None) -> None:
         with self.db.transaction() as c:
-            c.execute("UPDATE outreach_queue SET status = ?, error = ?, sent_at = COALESCE(?, sent_at) WHERE id = ?",
-                      (status, error or "", sent_at, item_id))
+            c.execute("UPDATE outreach_queue SET status = ?, error = ?, sent_at = COALESCE(?, sent_at), "
+                      "error_code = COALESCE(?, error_code), updated_at = ? WHERE id = ?",
+                      (status, error or "", sent_at, error_code, _now(), item_id))
 
     def has_queue_item(self, lead_id: int, channel: str, statuses: Sequence[str] = ("pending", "sending", "sent"),
                        exclude_id: int | None = None) -> bool:
@@ -705,27 +714,196 @@ class Repo:
             "SELECT 1 FROM outreach_queue WHERE lead_id = ? AND channel = ? AND status = 'sent' AND sent_at >= ? "
             "LIMIT 1", (lead_id, channel, since)) is not None
 
-    def count_sent_between(self, channel: str, start: str, end: str) -> int:
-        return self._one(
-            "SELECT COUNT(*) AS n FROM outreach_queue WHERE channel = ? AND status = 'sent' "
-            "AND sent_at >= ? AND sent_at < ?", (channel, start, end))["n"]
+    # A message that may have gone out (sent, or 'needs_review' = interrupted / unconfirmed) uses up the daily cap.
+    _USED = "(status = 'sent' OR status = 'needs_review')"
+    _USED_TS = "COALESCE(sent_at, updated_at)"
 
-    def sent_hours(self, channel: str, before: str) -> list[str]:
+    def count_sent_between(self, channel: str, start: str, end: str, account_id: str | int | None = None) -> int:
+        ac, ap = ("", []) if account_id is None else (" AND account_id = ?", [str(account_id)])
+        return self._one(
+            f"SELECT COUNT(*) AS n FROM outreach_queue WHERE channel = ? AND {self._USED} "
+            f"AND {self._USED_TS} >= ? AND {self._USED_TS} < ?{ac}", (channel, start, end, *ap))["n"]
+
+    def sent_hours(self, channel: str, before: str, account_id: str | int | None = None) -> list[str]:
         """Distinct 'YYYY-MM-DD HH' (UTC) buckets with a sent item before `before` - for warm-up day counting."""
+        ac, ap = ("", []) if account_id is None else (" AND account_id = ?", [str(account_id)])
         return [r["h"] for r in self._q(
-            "SELECT DISTINCT substr(sent_at, 1, 13) AS h FROM outreach_queue WHERE channel = ? AND status = 'sent' "
-            "AND sent_at IS NOT NULL AND sent_at < ? ORDER BY h", (channel, before))]
+            f"SELECT DISTINCT substr({self._USED_TS}, 1, 13) AS h FROM outreach_queue WHERE channel = ? "
+            f"AND {self._USED} AND {self._USED_TS} IS NOT NULL AND {self._USED_TS} < ?{ac} ORDER BY h",
+            (channel, before, *ap))]
 
     def last_sent_at(self, channel: str) -> str | None:
-        row = self._one("SELECT MAX(sent_at) AS s FROM outreach_queue WHERE channel = ? AND status = 'sent'",
+        row = self._one(f"SELECT MAX({self._USED_TS}) AS s FROM outreach_queue WHERE channel = ? AND {self._USED}",
                         (channel,))
         return row["s"] if row else None
 
-    def fail_stale_sending(self, channel: str, error: str) -> int:
-        """Items left in 'sending' by a crash are failed (never retried blindly: that could double-send)."""
+    def interrupted_to_review(self, channel: str | None, message: str) -> list[int]:
+        """Crash recovery. Items left in 'sending' MAY have been delivered, so they are never retried: they become
+        'needs_review' (and a needs_review contact-history row is written so nobody messages that person again
+        until the user decides). Returns the queue ids."""
+        now = _now()
+        cl, p = ("", []) if channel is None else (" AND q.channel = ?", [channel])
         with self.db.transaction() as c:
-            return c.execute("UPDATE outreach_queue SET status = 'failed', error = ? "
-                             "WHERE channel = ? AND status = 'sending'", (error, channel)).rowcount
+            rows = c.execute(
+                "SELECT q.id, q.lead_id, q.channel, q.account_id, q.campaign_id, q.updated_at, l.phone_norm, l.email, "
+                "l.project_id FROM outreach_queue q LEFT JOIN leads l ON l.id = q.lead_id "
+                f"WHERE q.status = 'sending'{cl}", p).fetchall()
+            for r in rows:
+                c.execute("UPDATE outreach_queue SET status = 'needs_review', error = ?, error_code = 'interrupted', "
+                          "updated_at = ? WHERE id = ?", (message, now, r["id"]))
+                target = (r["phone_norm"] if r["channel"] == "whatsapp" else (r["email"] or "").strip().lower()) or ""
+                if target:
+                    c.execute("INSERT OR IGNORE INTO contact_history(lead_id, channel, target, account_id, ts, result, "
+                              "queue_id, campaign_id, project_id, error) VALUES (?, ?, ?, ?, ?, 'needs_review', ?, ?, ?, ?)",
+                              (r["lead_id"], r["channel"], target, r["account_id"] or "", r["updated_at"] or now,
+                               r["id"], r["campaign_id"], r["project_id"], message))
+                if r["lead_id"] is not None:
+                    c.execute("INSERT INTO activity(lead_id, ts, kind, detail) VALUES (?, ?, 'needs_review', ?)",
+                              (r["lead_id"], now, f"{r['channel']}: interrupted while sending (queue #{r['id']}); "
+                                                  "check the chat / sent folder before retrying"))
+        return [int(r["id"]) for r in rows]
+
+    # ---- contact history (who was contacted, on which channel/account, when, with what result) ----
+    CONTACT_RESULTS = ("sent", "failed", "needs_review")
+
+    @staticmethod
+    def contact_target(channel: str, phone_norm: str | None, email: str | None) -> str:
+        return (phone_norm or "") if channel == "whatsapp" else (email or "").strip().lower()
+
+    def add_contact(self, lead_id: int | None, channel: str, target: str, account_id: str | int, ts: str, result: str,
+                    queue_id: int | None = None, campaign_id: int | None = None, project_id: int | None = None,
+                    error: str = "") -> int | None:
+        """Record one real send attempt (idempotent per queue item). No-op for an empty target."""
+        if not target:
+            return None
+        if result not in self.CONTACT_RESULTS:
+            raise ValueError(f"invalid contact result: {result}")
+        with self.db.transaction() as c:
+            if queue_id is not None:
+                c.execute("DELETE FROM contact_history WHERE queue_id = ?", (queue_id,))
+            cur = c.execute(
+                "INSERT INTO contact_history(lead_id, channel, target, account_id, ts, result, queue_id, campaign_id, "
+                "project_id, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (lead_id, channel, target, str(account_id or ""), ts, result, queue_id, campaign_id, project_id,
+                 error or ""))
+            return int(cur.lastrowid)
+
+    def contact_rows(self, phone_norm: str | None = None, email: str | None = None, channel: str | None = None,
+                     since: str | None = None, results: Sequence[str] | None = ("sent", "needs_review")
+                     ) -> list[sqlite3.Row]:
+        """History rows for a person (phone and/or email; any project, any account), newest first."""
+        tg = [t for t in ((phone_norm or "").strip(), (email or "").strip().lower()) if t]
+        if not tg:
+            return []
+        cl, p = [f"target IN ({', '.join('?' * len(tg))})"], list(tg)
+        if channel:
+            cl.append("channel = ?")
+            p.append(channel)
+        if since:
+            cl.append("ts >= ?")
+            p.append(since)
+        if results:
+            cl.append(f"result IN ({', '.join('?' * len(results))})")
+            p += list(results)
+        return self._q("SELECT * FROM contact_history WHERE " + " AND ".join(cl) + " ORDER BY ts DESC, id DESC", p)
+
+    def contacted_since(self, channel: str, target: str, since: str) -> bool:
+        """Was this exact phone/email messaged on this channel since `since` (sent or possibly sent)?"""
+        return bool(target) and self._one(
+            "SELECT 1 FROM contact_history WHERE channel = ? AND target = ? AND ts >= ? "
+            "AND result IN ('sent','needs_review') LIMIT 1", (channel, target, since)) is not None
+
+    def resolve_contact(self, queue_id: int, result: str) -> None:
+        if result not in self.CONTACT_RESULTS:
+            raise ValueError(f"invalid contact result: {result}")
+        with self.db.transaction() as c:
+            c.execute("UPDATE contact_history SET result = ? WHERE queue_id = ?", (result, queue_id))
+
+    def contact_history_days(self) -> int:
+        try:
+            return max(0, int(float(self.get_setting("outreach.history_days", "30") or 30)))
+        except (TypeError, ValueError):
+            return 30
+
+    def set_wa_verified(self, verdicts: dict[str, bool | None], project_id: int | None = None) -> int:
+        """Store the result of a 'is this number on WhatsApp?' check ({phone_norm: True/False/None}). None = unknown
+        (check failed) and is not stored. Returns rows updated (a number can exist in several projects)."""
+        n = 0
+        now = _now()
+        pc, pp = ("", []) if project_id is None else (" AND project_id = ?", [int(project_id)])
+        with self.db.transaction() as c:
+            for phone, ok in verdicts.items():
+                if ok is None or not phone:
+                    continue
+                n += c.execute(f"UPDATE leads SET wa_verified = ?, wa_verified_at = ? WHERE phone_norm = ?{pc}",
+                               (1 if ok else 0, now, phone, *pp)).rowcount
+        return n
+
+    # ---- schedules ----
+    SCHEDULE_FIELDS = ("name", "enabled", "kind", "time_hhmm", "weekdays", "run_at", "cron_expr", "channel", "accounts",
+                       "rotate", "project_id", "campaign_id", "template_id", "source_mode", "source_filters", "count",
+                       "max_per_run", "delay_min", "delay_max", "quiet_start", "quiet_end", "respect_quiet",
+                       "missed_policy", "grace_minutes", "last_slot", "last_run_at")
+
+    def add_schedule(self, **fields: Any) -> int:
+        bad = set(fields) - set(self.SCHEDULE_FIELDS)
+        if bad:
+            raise ValueError(f"unknown schedule field(s): {sorted(bad)}")
+        fields.setdefault("name", "Schedule")
+        cols = list(fields) + ["created_at"]
+        with self.db.transaction() as c:
+            return int(c.execute(
+                f"INSERT INTO schedules({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
+                [*fields.values(), _now()]).lastrowid)
+
+    def update_schedule(self, schedule_id: int, **fields: Any) -> None:
+        bad = set(fields) - set(self.SCHEDULE_FIELDS)
+        if bad:
+            raise ValueError(f"unknown schedule field(s): {sorted(bad)}")
+        if not fields:
+            return
+        with self.db.transaction() as c:
+            c.execute(f"UPDATE schedules SET {', '.join(f'{k} = ?' for k in fields)} WHERE id = ?",
+                      [*fields.values(), int(schedule_id)])
+
+    def get_schedule(self, schedule_id: int) -> sqlite3.Row | None:
+        return self._one("SELECT * FROM schedules WHERE id = ?", (int(schedule_id),))
+
+    def list_schedules(self, channel: str | None = None) -> list[sqlite3.Row]:
+        if channel:
+            return self._q("SELECT * FROM schedules WHERE channel = ? ORDER BY id", (channel,))
+        return self._q("SELECT * FROM schedules ORDER BY id")
+
+    def delete_schedule(self, schedule_id: int) -> None:
+        with self.db.transaction() as c:
+            c.execute("DELETE FROM schedules WHERE id = ?", (int(schedule_id),))
+
+    def add_schedule_run(self, schedule_id: int, planned_at: str, trigger: str = "schedule", status: str = "running",
+                         reason: str = "", started_at: str | None = None) -> int:
+        with self.db.transaction() as c:
+            return int(c.execute(
+                "INSERT INTO schedule_runs(schedule_id, planned_at, started_at, trigger, status, reason) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (int(schedule_id), planned_at, started_at if started_at is not None else _now(), trigger, status,
+                 reason)).lastrowid)
+
+    def update_schedule_run(self, run_id: int, **fields: Any) -> None:
+        ok = {"finished_at", "status", "sent", "failed", "skipped", "reason"}
+        bad = set(fields) - ok
+        if bad:
+            raise ValueError(f"unknown schedule run field(s): {sorted(bad)}")
+        if fields:
+            with self.db.transaction() as c:
+                c.execute(f"UPDATE schedule_runs SET {', '.join(f'{k} = ?' for k in fields)} WHERE id = ?",
+                          [*fields.values(), int(run_id)])
+
+    def list_schedule_runs(self, schedule_id: int | None = None, limit: int = 50) -> list[sqlite3.Row]:
+        if schedule_id is None:
+            return self._q("SELECT r.*, s.name AS schedule_name FROM schedule_runs r "
+                           "LEFT JOIN schedules s ON s.id = r.schedule_id ORDER BY r.id DESC LIMIT ?", (int(limit),))
+        return self._q("SELECT r.*, s.name AS schedule_name FROM schedule_runs r "
+                       "LEFT JOIN schedules s ON s.id = r.schedule_id WHERE r.schedule_id = ? "
+                       "ORDER BY r.id DESC LIMIT ?", (int(schedule_id), int(limit)))
 
     def skip_pending_for_lead(self, lead_id: int, reason: str) -> int:
         with self.db.transaction() as c:

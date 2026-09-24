@@ -14,6 +14,7 @@ from typing import Any, Callable
 
 from . import email_auth
 from .email_auth import Account
+from .outreach import SendError
 
 log = logging.getLogger(__name__)
 
@@ -127,12 +128,24 @@ def classify_error(exc: BaseException) -> tuple[str, str]:
 # ---------------------------------------------------------------------------
 # transports
 # ---------------------------------------------------------------------------
+class MaybeSent(Exception):
+    """The connection failed AFTER the message was handed to the server: it may have been delivered.
+    The runner treats this as 'needs review' and never retries it automatically."""
+
+
+_NET_ERRORS = (socket.timeout, TimeoutError, smtplib.SMTPServerDisconnected, ConnectionError)
+
+
 def _send_gmail(account: Account, msg: EmailMessage) -> None:
     from googleapiclient.discovery import build
     creds = email_auth.get_credentials(account)
     svc = build("gmail", "v1", credentials=creds, cache_discovery=False)
     raw = base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii")
-    svc.users().messages().send(userId="me", body={"raw": raw}).execute()
+    req = svc.users().messages().send(userId="me", body={"raw": raw})
+    try:
+        req.execute()
+    except _NET_ERRORS as e:          # request was written; the answer never came back
+        raise MaybeSent(str(e)) from e
 
 
 def _send_smtp(account: Account, msg: EmailMessage, timeout: float = 30.0) -> None:
@@ -142,7 +155,10 @@ def _send_smtp(account: Account, msg: EmailMessage, timeout: float = 30.0) -> No
     s = email_auth.open_smtp(account.smtp_host, account.smtp_port, account.smtp_security, timeout)
     try:
         s.login(account.smtp_username or account.email, password)
-        s.send_message(msg)
+        try:
+            s.send_message(msg)
+        except _NET_ERRORS as e:      # dropped after DATA started: the server may have accepted the message
+            raise MaybeSent(str(e)) from e
     finally:
         try:
             s.quit()
@@ -154,7 +170,7 @@ def send_email(account: Account, to: str, subject: str, body_text: str, body_htm
                unsubscribe_text: str | None = DEFAULT_UNSUBSCRIBE_TEXT,
                reply_to: str | None = None) -> tuple[bool, str | None]:
     if not is_valid_email(to):
-        return False, "Recipient address is not a valid email."
+        return False, SendError("Recipient address is not a valid email.", "invalid_email")
     try:
         msg = build_message(account, to, subject, body_text, body_html, unsubscribe_text, reply_to)
         if account.provider == "google":
@@ -162,12 +178,16 @@ def send_email(account: Account, to: str, subject: str, body_text: str, body_htm
         elif account.provider == "smtp":
             _send_smtp(account, msg)
         else:
-            return False, "Unknown account type."
+            return False, SendError("Unknown account type.", "unknown_account")
         return True, None
+    except MaybeSent as e:
+        log.warning("email send unconfirmed (%s)", type(e.__cause__ or e).__name__)
+        return False, SendError("The connection dropped while sending, so it is not known whether the email was "
+                                "delivered. Check your Sent folder before retrying.", "timeout", uncertain=True)
     except Exception as e:  # noqa: BLE001
         cat, text = classify_error(e)
         log.warning("email send failed: %s (%s)", cat, type(e).__name__)
-        return False, text
+        return False, SendError(text, {"auth": "auth", "quota": "quota", "recipient": "recipient"}.get(cat, cat))
 
 
 # ---------------------------------------------------------------------------
@@ -216,8 +236,16 @@ class EmailSender:
         self._sender = sender or send_email
         self.unsubscribe_text = unsubscribe_text
 
-    def _account(self) -> Account | None:
-        return self.account or email_auth.get_default_account(self.repo)
+    def _account(self, item: Any = None) -> Account | None:
+        """The runner names the account per message (rotation); otherwise the fixed / default account."""
+        if self.account is not None:
+            return self.account
+        aid = str(_get(item, "account_id", "") or "")
+        if aid:
+            acc = email_auth.get_account(aid, self.repo)
+            if acc is not None:
+                return acc
+        return email_auth.get_default_account(self.repo)
 
     def _suppressed(self, addr: str) -> bool:
         try:
@@ -236,14 +264,14 @@ class EmailSender:
     def send_fn(self, item: Any, lead: Any) -> tuple[bool, str | None]:
         to = str(_get(lead, "email", "")).strip()
         if not is_valid_email(to):
-            return False, "Lead has no valid email address."
+            return False, SendError("Lead has no valid email address.", "invalid_email")
         if self._suppressed(to):
-            return False, "Address is on the do-not-contact list."
-        account = self._account()
+            return False, SendError("Address is on the do-not-contact list.", "suppressed")
+        account = self._account(item)
         if account is None:
-            return False, "No email account connected."
+            return False, SendError("No email account connected.", "not_connected")
         if account.needs_reauth:
-            return False, f"Sign in again for {account.email}."
+            return False, SendError(f"Sign in again for {account.email}.", "auth")
         subject = merge(str(_get(item, "subject", "")), lead).strip() or "(no subject)"
         body = merge(str(_get(item, "body", "")), lead)
         if not body.strip():

@@ -67,7 +67,7 @@ def connected(bridge, aid="1", phone="919999999999"):
 
 # ------------------------------------------------------------------ migration + registry
 def test_migration_v3_creates_accounts_table(repo):
-    assert current_version(repo.db) == 3 == MIGRATIONS[-1][0]
+    assert current_version(repo.db) == MIGRATIONS[-1][0] >= 3
     cols = {r["name"] for r in repo.db.conn().execute("PRAGMA table_info(whatsapp_accounts)")}
     assert cols == {"id", "label", "phone", "jid", "status", "daily_cap", "created_at", "last_connected"}
 
@@ -83,7 +83,7 @@ def test_migration_v3_from_v2_keeps_data(tmp_path):
     finally:
         m.MIGRATIONS = real
     db.conn().execute("INSERT INTO settings(key, value) VALUES ('k', 'v')")
-    assert m.migrate(db) == 3
+    assert m.migrate(db) == m.MIGRATIONS[-1][0]
     assert db.conn().execute("SELECT value FROM settings WHERE key='k'").fetchone()["value"] == "v"
     db.close()
 

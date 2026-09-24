@@ -26,7 +26,7 @@ from PySide6.QtCore import QObject, Signal
 
 from .. import paths
 from . import wa_baileys as wb
-from .outreach import ChannelUnavailable
+from .outreach import ChannelUnavailable, SendError
 from .wa_baileys import CHANNEL_DOWN, EngineError, EngineMissing, WaEngine, SendResult, human
 
 log = logging.getLogger(__name__)
@@ -105,7 +105,7 @@ class WhatsAppSession(QObject):
                 "name": live.get("name") or "", "state": state, "qr": live.get("qr"),
                 "pair_code": live.get("pairCode"), "detail": live.get("detail") or "",
                 "daily_cap": r["daily_cap"], "active": int(r["id"]) == active,
-                "sent_today": self.sent_today(int(r["id"])),
+                "sent_today": self.queue_sent_today(int(r["id"])),
             })
         return out
 
@@ -387,6 +387,18 @@ class WhatsAppSession(QObject):
     def set_typing_mode(self, mode: str) -> None:
         self.repo.set_setting(wb.TYPING_MODE_KEY, wb.normalize_typing_mode(mode))
 
+    def queue_sent_today(self, account_id: int) -> int:
+        """Messages sent today (local day) by this account through the outreach queue - what its cap is counted on."""
+        from datetime import datetime, timedelta, timezone
+        start = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+        fmt = "%Y-%m-%d %H:%M:%S"
+        try:
+            return self.repo.count_sent_between(
+                "whatsapp", start.astimezone(timezone.utc).strftime(fmt),
+                (start + timedelta(days=1)).astimezone(timezone.utc).strftime(fmt), account_id=account_id)
+        except Exception:  # noqa: BLE001
+            return 0
+
     def sent_today(self, account_id: int) -> int:
         try:
             d = json.loads(self.repo.get_setting(SENT_COUNTS_KEY, "") or "{}")
@@ -409,8 +421,10 @@ class WhatsAppSession(QObject):
             c[str(account_id)] = int(c.get(str(account_id), 0)) + 1
             self.repo.set_setting(SENT_COUNTS_KEY, json.dumps(d))
 
-    def pick_account(self, account_id: int | None = None) -> tuple[int | None, str | None]:
-        """Choose the account for a send. Returns (account id, None) or (None, error code)."""
+    def pick_account(self, account_id: int | None = None, enforce_cap: bool = True) -> tuple[int | None, str | None]:
+        """Choose the account for a send. Returns (account id, None) or (None, error code).
+
+        ``enforce_cap=False``: the caller (the outreach runner) already applies per-account caps from the queue."""
         rows = {int(r["id"]): r for r in self.repo.list_wa_accounts()}
         if not rows:
             return None, "no_account"
@@ -420,7 +434,7 @@ class WhatsAppSession(QObject):
             return cap is not None and self.sent_today(i) >= int(cap)
 
         if account_id is not None and account_id in rows:
-            return (None, "account_cap") if capped(account_id) else (account_id, None)
+            return (None, "account_cap") if enforce_cap and capped(account_id) else (account_id, None)
         live = lambda i: (self._cache.get(i) or {}).get("state")  # noqa: E731
         if self._mode() == "rotate":
             ids = sorted(i for i in rows if live(i) == "connected")
@@ -440,11 +454,11 @@ class WhatsAppSession(QObject):
     def send_blocking(self, phone: str, text: str, account_id: int | None = None, tag: str = "",
                       connect_grace_s: float = 45.0, cancel: threading.Event | None = None,
                       on_step: Any = None, check_first: bool = True, typing_mode: str | None = None,
-                      **flow_kw: Any) -> SendResult:
+                      enforce_cap: bool = True, **flow_kw: Any) -> SendResult:
         """Whole send flow on the CALLING thread (never call on the GUI thread).
 
         ``typing_mode`` None = the campaign setting (``wa.typing_mode``, default natural)."""
-        aid, err = self.pick_account(account_id)
+        aid, err = self.pick_account(account_id, enforce_cap)
         if aid is None:
             return SendResult(False, err or "not_connected")
         self._busy += 1
@@ -545,17 +559,26 @@ class WhatsAppSender(QObject):
     def send_fn(self, item: Mapping[str, Any], lead: Mapping[str, Any]) -> tuple[bool, str | None]:
         phone = str(lead["phone_norm"] if "phone_norm" in lead.keys() else "" or "")
         text = str(item["body"] if "body" in item.keys() else "" or "")
-        return self.send(phone, text, tag=str(item["id"] if "id" in item.keys() else ""))
+        raw = item["account_id"] if "account_id" in item.keys() else ""
+        aid = int(raw) if str(raw or "").isdigit() else None
+        return self.send(phone, text, tag=str(item["id"] if "id" in item.keys() else ""), account_id=aid)
 
-    def send(self, phone_norm: str, text: str, tag: str = "") -> tuple[bool, str | None]:
+    def send(self, phone_norm: str, text: str, tag: str = "", account_id: int | None = None
+             ) -> tuple[bool, str | None]:
+        """One send. ``account_id`` = the account the runner chose (its cap is the runner's business, not ours)."""
         if not phone_norm:
-            return False, "no_phone"
-        res = self.session.send_blocking(phone_norm, text, tag=tag, connect_grace_s=self.connect_grace_s)
+            return False, SendError("no_phone", "no_phone")
+        res = self.session.send_blocking(phone_norm, text, account_id=account_id, tag=tag,
+                                         connect_grace_s=self.connect_grace_s, enforce_cap=account_id is None)
         if res.ok:
             return True, None
         code = res.error or "send_failed"
         if code in CHANNEL_DOWN or code == "account_cap":
-            raise ChannelUnavailable(human(code))
+            raise ChannelUnavailable(human(code), code)
         if code in ("not_on_whatsapp", "bad_number"):   # instant skip; keep the machine code so reports can group it
-            return False, "not_on_whatsapp" if code == "not_on_whatsapp" else "invalid_number"
-        return False, code if code in ("timeout", "rate_limited") else human(code)
+            c = "not_on_whatsapp" if code == "not_on_whatsapp" else "invalid_number"
+            return False, SendError(c, c)
+        if code in ("timeout", "rate_limited"):
+            # a timeout means the server never confirmed: the message MAY have gone out -> needs_review
+            return False, SendError(code, code, uncertain=code == "timeout")
+        return False, SendError(human(code), code)

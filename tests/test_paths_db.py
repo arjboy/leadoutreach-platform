@@ -32,10 +32,10 @@ def test_paths_dev(monkeypatch):
 
 def test_migrations_idempotent(data_dir):
     db = Database(paths.db_path())
-    assert migrate(db) == 3
-    assert migrate(db) == 3
-    assert current_version(db) == 3
-    assert db.conn().execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 3
+    assert migrate(db) == 4
+    assert migrate(db) == 4
+    assert current_version(db) == 4
+    assert db.conn().execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 4
     Repo(db)
     names = {r[0] for r in db.conn().execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"leads", "activity", "templates", "suppression", "searches", "outreach_queue", "campaigns",

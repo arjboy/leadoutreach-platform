@@ -154,7 +154,7 @@ def test_enqueue_counts_and_skips(repo):
     repo.add_suppression(email="blocked@example.com")
     c = enqueue(repo, [ok1, ok2, nophone, supp, opted, bad, supp_email, 99999, ok1], "whatsapp",
                 body="Hi {first_name} from {city}", sender={"my_name": "A"})
-    assert c == {"queued": 2, "duplicate": 1, "suppressed": 2, "no_phone": 1, "no_email": 0, "opted_out": 1,
+    assert c == {"queued": 2, "duplicate": 1, "recently_contacted": 0, "suppressed": 2, "no_phone": 1, "no_email": 0, "opted_out": 1,
                  "bad": 1, "missing": 1, "total": 9}
     items = repo.list_queue("whatsapp")
     assert [i["lead_id"] for i in items] == [ok1, ok2]
@@ -240,8 +240,8 @@ def test_repo_queue_helpers(repo):
     assert repo.next_due_queue_item("email", "2026-09-24 10:00:00") is None
     assert repo.next_scheduled_at("email") == "2030-01-01 00:00:00"
     assert repo.queue_counts("whatsapp") == {"sending": 1, "pending": 1}
-    assert repo.fail_stale_sending("whatsapp", "interrupted") == 1
-    assert repo.get_queue_item(i1)["status"] == "failed"
+    assert repo.interrupted_to_review("whatsapp", "interrupted") == [i1]
+    assert repo.get_queue_item(i1)["status"] == "needs_review"
     assert repo.cancel_pending("whatsapp") == 1
     assert repo.get_queue_item(i2)["error"] == "cancelled"
     assert repo.get_queue_item(i3)["status"] == "pending"
@@ -508,7 +508,7 @@ def test_recently_contacted_is_skipped(repo):
     assert repo.list_queue("whatsapp", "skipped")[0]["error"] == "recently_contacted"
 
 
-def test_stale_sending_marked_failed_not_resent(repo):
+def test_stale_sending_marked_needs_review_not_resent(repo):
     ft = FakeTime()
     a = mk_lead(repo, 1)
     i = repo.add_queue_item(a, "whatsapp", "x")
@@ -516,7 +516,7 @@ def test_stale_sending_marked_failed_not_resent(repo):
     send = FakeSender(ft)
     runner(repo, ft, send).run()
     assert not send.calls
-    assert repo.get_queue_item(i)["status"] == "failed"
+    assert repo.get_queue_item(i)["status"] == "needs_review"
     assert "interrupted" in repo.get_queue_item(i)["error"]
 
 
@@ -562,14 +562,16 @@ def test_invalid_number_marks_bad_and_is_not_fatal(repo):
     assert repo.get_lead(ids[3])["status"] == "sent"
 
 
-def test_send_fn_exception_is_a_failure(repo):
+def test_send_fn_exception_is_needs_review_and_pauses(repo):
     ft = FakeTime()
     enqueue(repo, [mk_lead(repo, 1)], "whatsapp", body="x")
     send = FakeSender(ft, [RuntimeError("page crashed")])
     r = runner(repo, ft, send)
     r.run()
     it = repo.list_queue("whatsapp")[0]
-    assert it["status"] == "failed" and "RuntimeError: page crashed" in it["error"]
+    # a raising sender may have sent before it raised: fail SAFE (needs_review, never retried) and stop loudly
+    assert it["status"] == "needs_review" and "RuntimeError: page crashed" in it["error"]
+    assert r.finish_reason == "aborted" and r.pause_code == "unexpected_error"
 
 
 def test_channel_unavailable_requeues_and_stops(repo):

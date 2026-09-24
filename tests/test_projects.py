@@ -33,7 +33,7 @@ def _v1_db(path, with_data=True):
 def test_migration_v2_preserves_rows_creates_general(tmp_path):
     db = _v1_db(tmp_path / "v1.db")
     assert migrations.current_version(db) == 1
-    assert migrations.migrate(db) == 3
+    assert migrations.migrate(db) == 4
     c = db.conn()
     projs = c.execute("SELECT * FROM projects").fetchall()
     assert [p["name"] for p in projs] == ["General"] and projs[0]["status"] == "active"
@@ -44,9 +44,9 @@ def test_migration_v2_preserves_rows_creates_general(tmp_path):
     assert c.execute("SELECT project_id FROM campaigns").fetchone()[0] == gid
     assert c.execute("SELECT phone_norm, place_url FROM leads ORDER BY id").fetchall()[0][1] == "http://a"
     # idempotent
-    assert migrations.migrate(db) == 3
+    assert migrations.migrate(db) == 4
     assert c.execute("SELECT COUNT(*) FROM projects").fetchone()[0] == 1
-    assert c.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 3
+    assert c.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 4
     idx = {r["name"] for r in c.execute("SELECT name FROM sqlite_master WHERE type='index'")}
     assert "ux_leads_phone_norm" not in idx and "ux_leads_place_url" not in idx
     assert {"ux_leads_proj_phone_norm", "ux_leads_proj_place_url", "ix_leads_project"} <= idx
