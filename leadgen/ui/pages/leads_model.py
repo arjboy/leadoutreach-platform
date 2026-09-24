@@ -15,7 +15,7 @@ from typing import Any
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QFontMetrics, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QHeaderView, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTableView
+from PySide6.QtWidgets import QHeaderView, QStyledItemDelegate, QStyleOptionViewItem, QTableView
 
 from ...db.repo import SORTABLE
 from ...services.phone import display_phone
@@ -322,7 +322,7 @@ class LeadDelegate(QStyledItemDelegate):
                 tx += w + 4
         elif key == "rating":
             if lead.get("rating") is not None:
-                pm = icons.pixmap("star", "accent", 13)
+                pm = icons.pixmap("star-fill", "accent", 13, stroke=1.2)
                 p.drawPixmap(int(x), int(cy - 7), pm)
                 p.setFont(theme.tabular(theme.font("body")))
                 p.setPen(theme.c("text"))

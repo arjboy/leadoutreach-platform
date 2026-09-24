@@ -5,7 +5,7 @@ import re
 from datetime import datetime
 from typing import Any
 
-from PySide6.QtCore import QTimer, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
     QCheckBox, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPlainTextEdit,
@@ -159,13 +159,17 @@ class SearchPage(Page):
         # history
         self.hist_card = Card("Recent searches")
         self.hist = QListWidget()
-        self.hist.setMinimumHeight(180)
+        self.hist.setMinimumHeight(120)
+        self.hist.setMaximumHeight(320)
+        self.hist.itemDoubleClicked.connect(self._reuse)
+        self.hist.setToolTip("Double-click to search again")
         self.hist.setSpacing(1)
         self.hist_empty = label("Searches you run show up here with how many new leads each one found.", "faint",
                                 wrap=True)
         self.hist_card.add(self.hist_empty)
-        self.hist_card.add(self.hist, 1)
-        left.addWidget(self.hist_card, 1)
+        self.hist_card.add(self.hist)
+        left.addWidget(self.hist_card)
+        left.addStretch(1)
 
         # --- progress -------------------------------------------------------------
         self.prog_card = Card("Progress")
@@ -281,12 +285,6 @@ class SearchPage(Page):
             it.setData(Qt.ItemDataRole.UserRole, (r["niche"], r["city"]))
             self.hist.addItem(it)
             self.hist.setItemWidget(it, w)
-        try:
-            self.hist.itemDoubleClicked.disconnect()
-        except (RuntimeError, TypeError):
-            pass
-        self.hist.itemDoubleClicked.connect(self._reuse)
-        self.hist.setToolTip("Double-click to search again")
 
     def _reuse(self, it: QListWidgetItem) -> None:
         niche, city = it.data(Qt.ItemDataRole.UserRole)

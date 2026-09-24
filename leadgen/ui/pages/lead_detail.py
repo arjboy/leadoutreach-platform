@@ -6,25 +6,25 @@ from typing import Any
 from PySide6.QtCore import QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (
-    QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget,
+    QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget,
 )
 
 from ...db.repo import PIPELINES, STATUSES
 from ...services.phone import display_phone, wa_link
 from .. import fmt, icons, theme
 from ..widgets import Badge, TagInput, button, divider, label
+from ..widgets.base import LayoutButton
 
 
-class _ContactRow(QPushButton):
+class _ContactRow(LayoutButton):
     """Click anywhere on the row to copy the value."""
     copied = Signal(str, str)
 
     def __init__(self, icon: str, title: str, value: str, copy_value: str | None = None,
                  link: str | None = None) -> None:
-        super().__init__()
+        super().__init__(50)
         self.setProperty("variant", "ghost")
         self.setCursor(Qt.CursorShape.PointingHandCursor if value else Qt.CursorShape.ArrowCursor)
-        self.setMinimumHeight(44)
         self.setToolTip("Click to copy" if value else "")
         self._value = copy_value or value
         self._title = title
@@ -132,26 +132,37 @@ class LeadDetail(QWidget):
         lay.addWidget(label("Contact", "section"))
         cc = ctx.country_code
         phone_disp = display_phone(lead.get("phone_norm") or "", cc) or (lead.get("phone") or "")
-        rows = [
-            _ContactRow("phone", "Phone", phone_disp, "+" + lead["phone_norm"] if lead.get("phone_norm") else None,
-                        wa_link(lead.get("phone_norm") or "") or None),
-            _ContactRow("mail", "Email", lead.get("email") or "", link=f"mailto:{lead['email']}" if lead.get("email")
-                        else None),
-            _ContactRow("globe", "Website", fmt.domain(lead.get("website")), lead.get("website") or None,
-                        self._http(lead.get("website"))),
-            _ContactRow("instagram", "Instagram", lead.get("instagram") or ""),
-            _ContactRow("map-pin", "Address", lead.get("address") or "", link=lead.get("place_url") or None),
+        specs = [
+            ("phone", "Phone", phone_disp, "+" + lead["phone_norm"] if lead.get("phone_norm") else None,
+             wa_link(lead.get("phone_norm") or "") or None),
+            ("mail", "Email", lead.get("email") or "", None,
+             f"mailto:{lead['email']}" if lead.get("email") else None),
+            ("globe", "Website", fmt.domain(lead.get("website")), lead.get("website") or None,
+             self._http(lead.get("website"))),
+            ("instagram", "Instagram", lead.get("instagram") or "", None, None),
+            ("map-pin", "Address", lead.get("address") or "", None, lead.get("place_url") or None),
         ]
         box = QVBoxLayout()
         box.setSpacing(0)
-        for r in rows:
-            r.copied.connect(lambda t, v: self.ctx.toast(f"{t} copied", "success", timeout=1800))
+        missing = []
+        for ic, title, value, copy_value, link in specs:
+            if not value:
+                missing.append(title if title == "Instagram" else title.lower())
+                continue
+            r = _ContactRow(ic, title, value, copy_value, link)
+            r.copied.connect(lambda t, v: self.ctx.toast(f"{t} copied to clipboard", "success", timeout=1800))
+            box.addWidget(r)
+        if lead.get("place_url") and not lead.get("address"):
+            r = _ContactRow("map-pin", "Google Maps", "Open listing", lead["place_url"], lead["place_url"])
             box.addWidget(r)
         lay.addLayout(box)
+        if missing:
+            miss = ", ".join(missing[:-1]) + (" or " if len(missing) > 1 else "") + missing[-1]
+            lay.addWidget(label(f"No {miss} on file.", "faint", wrap=True))
 
         lay.addWidget(divider())
         lay.addWidget(label("Tags", "section"))
-        self.tags = TagInput("Add a tag and press Enter")
+        self.tags = TagInput("Add a tag")
         try:
             existing = self._all_tags()
             self.tags.set_suggestions(existing)
@@ -220,7 +231,8 @@ class LeadDetail(QWidget):
     def _load_activity(self) -> None:
         items = [dict(a) for a in self.ctx.repo.get_activity(self.lead_id)][:20]
         items.append({"ts": self.lead.get("created_at"), "kind": "created",
-                      "detail": f"Added from {self.lead.get('source') or 'manual entry'}"})
+                      "detail": "Added from " + {"maps": "Google Maps", "csv": "a CSV import", "xlsx": "an Excel import"}.get(
+                          self.lead.get("source") or "", self.lead.get("source") or "manual entry")})
         for a in items:
             row = QHBoxLayout()
             row.setSpacing(10)
@@ -245,8 +257,6 @@ class LeadDetail(QWidget):
             self.ctx.toast(str(exc), "danger")
             return
         self.lead.update(fields)
-        if "pipeline" in fields or "status" in fields:
-            pass
         self.changed.emit(self.lead_id, fields)
 
     def _save_notes(self) -> None:

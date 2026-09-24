@@ -45,7 +45,7 @@ class Illustration(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
-        glow = QRadialGradient(QPointF(w / 2, h / 2 + 6), w / 2)
+        glow = QRadialGradient(QPointF(w / 2, h / 2 + 4), min(w, h) / 2)
         glow.setColorAt(0, theme.c("accent", 0.16))
         glow.setColorAt(1, theme.c("accent", 0.0))
         p.fillRect(self.rect(), glow)
@@ -172,7 +172,9 @@ class EmptyState(QWidget):
             lay.addSpacing(6)
             self.body = label(body, "muted", wrap=True)
             self.body.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.body.setMaximumWidth(400)
+            self.body.setFixedWidth(360 if compact else 420)
+            # aligned layout items ignore heightForWidth; pin the wrapped height explicitly
+            self.body.setMinimumHeight(self.body.heightForWidth(self.body.width()) + 2)
             lay.addWidget(self.body, 0, Qt.AlignmentFlag.AlignHCenter)
         self.buttons: list = []
         if action or secondary:

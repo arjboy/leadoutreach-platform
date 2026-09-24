@@ -9,7 +9,7 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, QEventLoop, QTimer
+from PySide6.QtCore import QCoreApplication, QEventLoop
 from PySide6.QtWidgets import QApplication, QWidget
 
 from . import theme
@@ -148,7 +148,7 @@ def run(out_dir: str) -> list[Path]:
     from .main_window import MainWindow
     from .pages.wizard import Wizard
 
-    app = create_app()
+    create_app()
     out = Path(out_dir)
     shots: list[Path] = []
     tm = theme.manager()

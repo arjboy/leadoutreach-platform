@@ -6,7 +6,7 @@ from PySide6.QtGui import QAction, QPainter
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QWidget
 
 from .. import icons, theme
-from .base import button, label
+from .base import button, label, popup_menu
 
 
 def initials(name: str) -> str:
@@ -48,7 +48,6 @@ class SearchField(QLineEdit):
         super().__init__(parent)
         self.setProperty("search", True)
         self.setPlaceholderText(placeholder)
-        self.setClearButtonEnabled(True)
         self._hint = hint
         theme.on_change(lambda *_: self.update(), self)
 
@@ -116,7 +115,7 @@ class TopBar(QWidget):
             a.setCheckable(True)
             a.triggered.connect(lambda _=False, k=key: self.themeRequested.emit(k))
             self._theme_actions[key] = a
-        self.theme_btn.setMenu(menu)
+        popup_menu(self.theme_btn, menu)
         lay.addWidget(self.theme_btn)
         lay.addSpacing(6)
         self.user = QPushButton()

@@ -15,8 +15,10 @@ KIND_ICON = {"info": ("info", "info"), "success": ("check-circle", "success"), "
 
 class Toast(QWidget):
     def __init__(self, host: QWidget, message: str, kind: str = "info",
-                 action: tuple[str, Callable[[], None]] | None = None, timeout: int = 3500) -> None:
+                 action: tuple[str, Callable[[], None]] | None = None, timeout: int = 3500,
+                 manager: "ToastManager | None" = None) -> None:
         super().__init__(host)
+        self.manager = manager
         self.kind = kind
         self.message = message
         outer = QHBoxLayout(self)
@@ -34,7 +36,8 @@ class Toast(QWidget):
         ic.setFixedSize(16, 16)
         lay.addWidget(ic, 0, Qt.AlignmentFlag.AlignTop if len(message) > 60 else Qt.AlignmentFlag.AlignVCenter)
         self.text = label(message, None, wrap=True)
-        self.text.setMaximumWidth(320)
+        fm = self.text.fontMetrics()
+        self.text.setFixedWidth(min(320, fm.horizontalAdvance(message) + 4))
         lay.addWidget(self.text, 1)
         if action:
             b = button(action[0], variant="ghost", size="sm")
@@ -85,14 +88,12 @@ class Toast(QWidget):
 
     def _gone(self) -> None:
         self.hide()
-        host = self.parentWidget()
-        if host is not None:
-            ToastManager.for_host(host)._drop(self)
+        if self.manager is not None:
+            self.manager._drop(self)
         self.deleteLater()
 
 
 class ToastManager(QObject):
-    _by_host: dict[int, "ToastManager"] = {}
     MAX = 4
 
     def __init__(self, host: QWidget) -> None:
@@ -101,15 +102,10 @@ class ToastManager(QObject):
         self.toasts: list[Toast] = []
         self.history: list[tuple[str, str]] = []  # (kind, message) for tests/diagnostics
         host.installEventFilter(self)
-        ToastManager._by_host[id(host)] = self
-
-    @classmethod
-    def for_host(cls, host: QWidget) -> "ToastManager":
-        return cls._by_host.get(id(host)) or cls(host)
 
     def show_toast(self, message: str, kind: str = "info", action=None, timeout: int = 3500) -> Toast:
         self.history.append((kind, message))
-        t = Toast(self.host, message, kind, action, timeout)
+        t = Toast(self.host, message, kind, action, timeout, manager=self)
         self.toasts.append(t)
         while len(self.toasts) > self.MAX:
             self.toasts[0].dismiss()

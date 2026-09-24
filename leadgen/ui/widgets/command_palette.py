@@ -33,9 +33,9 @@ def fuzzy_score(query: str, text: str) -> int | None:
     if t.startswith(q):
         return 1000 - len(t)
     if f" {q}" in f" {t}":
-        return 800 - t.find(q)
+        return 800 - f" {t}".find(f" {q}") - len(t) // 2
     if q in t:
-        return 600 - t.find(q)
+        return 600 - t.find(q) - len(t) // 2
     i = 0
     for ch in t:
         if i < len(q) and ch == q[i]:

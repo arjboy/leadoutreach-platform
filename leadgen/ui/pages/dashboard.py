@@ -5,10 +5,10 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QPushButton, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QStackedWidget, QVBoxLayout, QWidget
 
-from ... import paths
 from .. import fmt, icons, theme
+from ..widgets.base import LayoutButton
 from ..widgets import (
     AreaChart, BarList, Card, EmptyState, FunnelChart, Segmented, Skeleton, StatCard, button, label,
 )
@@ -93,7 +93,7 @@ def dashboard_data(repo) -> dict[str, Any]:
         "high_prev": high_prev, "replied": replied, "rep_7": rep_7, "rep_prev": rep_prev,
         "spark_total": cum, "spark_new": daily_new,
         "spark_high": _series(conn, "score = 'High'", 14),
-        "by_pipeline": st["by_pipeline"], "top_cities": st["top_cities"][:6], "over": over, "feed": feed[:7],
+        "by_pipeline": st["by_pipeline"], "top_cities": st["top_cities"][:5], "over": over, "feed": feed[:7],
         "suppressed": one("SELECT COUNT(*) FROM suppression"),
     }
 
@@ -101,14 +101,12 @@ def dashboard_data(repo) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # UI
 # ---------------------------------------------------------------------------
-class _ActionRow(QPushButton):
+class _ActionRow(LayoutButton):
     def __init__(self, icon: str, title: str, sub: str) -> None:
-        super().__init__()
+        super().__init__(56)
         self.setProperty("variant", "ghost")
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setMinimumHeight(52)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(10, 6, 10, 6)
+        lay.setContentsMargins(10, 8, 10, 8)
         lay.setSpacing(12)
         ic = QLabel()
         ic.setFixedSize(32, 32)
@@ -237,7 +235,7 @@ class DashboardPage(Page):
         self.range.changed.connect(self._set_range)
         self.chart_card.add_action(self.range)
         self.chart = AreaChart()
-        self.chart.setMinimumHeight(240)
+        self.chart.setMinimumHeight(210)
         self.chart_card.add(self.chart, 1)
         row.addWidget(self.chart_card, 2)
         self.pipe_card = Card("Pipeline", "Where your leads stand")
@@ -261,7 +259,7 @@ class DashboardPage(Page):
         self.feed_card.add(self.feed_box)
         self.feed_card.body().addStretch(1)
         row2.addWidget(self.feed_card, 1)
-        qa = Card("Quick actions")
+        qa = Card("Quick actions", spacing=2)
         for ic, t, s, fn in (
             ("search", "Find leads on Google Maps", "Search any niche in any city",
              lambda: self.ctx.navigate("search")),
@@ -320,7 +318,8 @@ class DashboardPage(Page):
         self.card_new.set(d["new_7d"], fmt.pct_delta(d["new_7d"], d["new_prev"]), d["spark_new"])
         self.card_high.set(d["high"], None, d["spark_high"])
         pct = d["high"] * 100 / d["total"] if d["total"] else 0
-        self.card_high.delta.setText(f'<span style="color:{theme.hex_("text_faint")}">{pct:.0f}% of all leads</span>')
+        pct_s = "under 1%" if 0 < pct < 1 else f"{pct:.0f}%"
+        self.card_high.delta.setText(f'<span style="color:{theme.hex_("text_faint")}">{pct_s} of all leads</span>')
         self.card_high.delta.show()
         self.card_replied.set(d["replied"], fmt.pct_delta(d["rep_7"], d["rep_prev"]) if d["rep_7"] else None, [])
         if not d["rep_7"]:

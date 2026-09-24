@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -11,14 +10,14 @@ from typing import Any
 from PySide6.QtCore import QTimer, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QDoubleSpinBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLineEdit, QPlainTextEdit, QPushButton,
+    QDoubleSpinBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLineEdit, QPlainTextEdit,
     QScrollArea, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ... import __version__, paths
 from ...services.scoring import LOW_RATING, rescore_all
-from .. import fmt, icons, registry, theme
-from ..widgets import Card, ConfirmDialog, EmptyState, Segmented, button, divider, label
+from .. import fmt, registry, theme
+from ..widgets import Badge, Card, ConfirmDialog, EmptyState, Segmented, button, divider, label
 from ..widgets.sidebar import NavButton
 from .base import Page
 
@@ -153,8 +152,9 @@ class ScoringSection(Section):
             bl.setContentsMargins(14, 10, 14, 10)
             bl.setSpacing(2)
             v = label("–", "h2")
+            v.setFont(theme.tabular(theme.font("h2")))
             bl.addWidget(v)
-            bl.addWidget(label(s, "small"))
+            bl.addWidget(Badge(s, "score"))
             self.prev[s] = v
             prev.addWidget(box, 1)
         card.add(label("With this threshold", "caption"))
@@ -226,6 +226,7 @@ class ComplianceSection(Section):
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self.table.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.table.verticalHeader().setDefaultSectionSize(40)
         self.table.setMinimumHeight(260)
         self.stack.addWidget(self.table)

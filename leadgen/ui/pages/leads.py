@@ -8,16 +8,17 @@ from typing import Any
 from PySide6.QtCore import QEvent, QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QAction, QDesktopServices
 from PySide6.QtWidgets import (
-    QFileDialog, QFrame, QHBoxLayout, QMenu, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
+    QFileDialog, QFrame, QHBoxLayout, QMenu, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from ... import paths
 from ...db.repo import PIPELINES, SCORES
 from ...services import exporter, importer
-from .. import icons, registry, theme
+from .. import registry, theme
 from ..widgets import (
-    Chip, ConfirmDialog, EmptyState, PromptDialog, Skeleton, apply_shadow, button, label,
+    ConfirmDialog, EmptyState, PromptDialog, Skeleton, apply_shadow, button, label,
 )
+from ..widgets.base import popup_menu
 from ..widgets.command_palette import Command
 from ..widgets.topbar import SearchField
 from .base import Page
@@ -82,19 +83,12 @@ class BulkBar(QFrame):
         lay.addWidget(self.all_btn)
         lay.addSpacing(8)
 
-        def menu_btn(text: str, icon: str, items: list[tuple[str, Any]]) -> QToolButton:
-            b = QToolButton()
-            b.setText(text)
-            b.setProperty("variant", "ghost")
-            b.setProperty("size", "sm")
-            b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-            b.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            icons.bind(b, icon, "text_muted", 14, active="text")
+        def menu_btn(text: str, icon: str, items: list[tuple[str, Any]]):
+            b = button(text, icon, "ghost", "sm")
             m = QMenu(b)
             for label_text, fn in items:
                 m.addAction(label_text, fn)
-            b.setMenu(m)
+            popup_menu(b, m)
             return b
 
         lay.addWidget(menu_btn("Pipeline", "kanban", [(p, lambda _=False, p=p: page.bulk_set("pipeline", p))
@@ -157,31 +151,29 @@ class LeadsPage(Page):
             self.header_actions.addWidget(b)
 
         # saved views row
-        self.views_row = QHBoxLayout()
+        self.views_bar = QWidget()
+        self.views_row = QHBoxLayout(self.views_bar)
+        self.views_row.setContentsMargins(0, 0, 0, 0)
         self.views_row.setSpacing(6)
-        self.body.addLayout(self.views_row)
+        self.body.addWidget(self.views_bar)
 
         # toolbar: search + filters + columns
-        tb = QHBoxLayout()
+        self.toolbar = QWidget()
+        tb = QHBoxLayout(self.toolbar)
+        tb.setContentsMargins(0, 0, 0, 0)
         tb.setSpacing(8)
-        self.search = SearchField("Search name, phone, city, niche or tag", "Ctrl F")
+        self.search = SearchField("Search leads", "Ctrl F")
         self.search.setFixedWidth(300)
         self.search.textChanged.connect(self._on_text)
         tb.addWidget(self.search)
         self.filters = FilterBar(ctx.repo)
         self.filters.changed.connect(self._apply_filters)
         tb.addWidget(self.filters, 1)
-        self.columns_btn = QToolButton()
-        self.columns_btn.setProperty("variant", "ghost")
-        self.columns_btn.setProperty("icononly", True)
-        self.columns_btn.setToolTip("Show or hide columns")
-        self.columns_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.columns_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        icons.bind(self.columns_btn, "columns", "text_muted", 16, active="text")
+        self.columns_btn = button("", "columns", "ghost", tooltip="Show or hide columns")
         self.col_menu = QMenu(self.columns_btn)
-        self.columns_btn.setMenu(self.col_menu)
+        popup_menu(self.columns_btn, self.col_menu)
         tb.addWidget(self.columns_btn)
-        self.body.addLayout(tb)
+        self.body.addWidget(self.toolbar)
 
         # table card
         self.table_host = QFrame()
@@ -390,11 +382,13 @@ class LeadsPage(Page):
             self.stack.setCurrentWidget(self.no_match if self.current_filters() else self.no_leads)
         else:
             self.stack.setCurrentWidget(self.view)
-        total_txt = f"{n:,} lead{'s' if n != 1 else ''}"
-        self.count_label.setText(total_txt + (" match" if self.current_filters() and n != 1 else
-                                              " matches" if self.current_filters() else ""))
-        self.subtitle_label.setText(f"{n:,} {'matching' if self.current_filters() else 'in your workspace'}")
-        self.subtitle_label.show()
+        filtered = bool(self.current_filters())
+        workspace_empty = n == 0 and not filtered
+        for w in (self.views_bar, self.toolbar, self.count_label, self.hint_label):
+            w.setVisible(not workspace_empty)
+        self.count_label.setText(f"{n:,} lead{'s' if n != 1 else ''}" + (" match these filters" if filtered else ""))
+        self.subtitle_label.setText(f"{n:,} matching" if filtered else f"{n:,} in your workspace")
+        self.subtitle_label.setVisible(not workspace_empty)
         self._on_checked(len(self.model.checked))
 
     def _on_checked_reset(self) -> None:

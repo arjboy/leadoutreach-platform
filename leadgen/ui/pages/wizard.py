@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import re
 
-from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtCore import QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QStackedWidget, QVBoxLayout, QWidget,
+    QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout,
+    QWidget,
 )
 
 from .. import icons, theme
@@ -65,9 +66,16 @@ class ThemeCard(QPushButton):
         self.setCheckable(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFixedSize(172, 150)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self._title = title
         self.setStyleSheet("QPushButton { background: transparent; border: none; }")
         theme.on_change(lambda *_: self.update(), self)
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return QSize(172, 150)
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        return QSize(172, 150)
 
     def paintEvent(self, _e) -> None:  # noqa: N802
         p = QPainter(self)

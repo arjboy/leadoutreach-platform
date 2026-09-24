@@ -5,13 +5,13 @@ from typing import Any, Callable
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
-    QDoubleSpinBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu, QToolButton, QVBoxLayout, QWidget,
+    QDoubleSpinBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu, QPushButton, QVBoxLayout, QWidget,
     QWidgetAction,
 )
 
 from ...db.repo import PIPELINES, SCORES, STATUSES
 from .. import icons, theme
-from ..widgets.base import button, label, set_prop
+from ..widgets.base import button, label, popup_menu, set_prop
 from ..widgets.topbar import SearchField
 
 
@@ -23,7 +23,7 @@ class _Popover(QWidget):
         self.lay.setSpacing(6)
 
 
-class FilterPill(QToolButton):
+class FilterPill(QPushButton):
     """A pill button with a popover. Subclasses implement value()/set_value()/_build()."""
     changed = Signal()
 
@@ -33,11 +33,9 @@ class FilterPill(QToolButton):
         self.icon_name = icon
         self.setProperty("pill", True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.menu_ = QMenu(self)
         self.menu_.aboutToShow.connect(self._on_show)
-        self.setMenu(self.menu_)
+        popup_menu(self, self.menu_)
         self._refresh_label()
         theme.on_change(lambda *_: self._refresh_label(), self)
 

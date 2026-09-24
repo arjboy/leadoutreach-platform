@@ -10,14 +10,19 @@ from PySide6.QtWidgets import QSizePolicy, QToolTip, QWidget
 from .. import theme
 
 
-def _nice_max(v: float) -> float:
+def _nice_max(v: float, ticks: int = 4) -> float:
+    """Smallest 'round' axis maximum >= v whose tick step is a nice number."""
     if v <= 0:
-        return 4
-    exp = 10 ** math.floor(math.log10(v))
-    for m in (1, 2, 2.5, 5, 10):
-        if v <= m * exp:
-            return m * exp
-    return 10 * exp
+        return ticks
+    raw = v / ticks
+    exp = 10 ** math.floor(math.log10(raw))
+    for m in (1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10):
+        if raw <= m * exp:
+            step = m * exp
+            break
+    if step < 1:
+        step = 1
+    return step * ticks
 
 
 def _fmt(n: float) -> str:
@@ -277,7 +282,7 @@ class BarList(QWidget):
             y = i * (self._row_h + self._gap)
             w = max(6.0, full * v / mx)
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(theme.c(theme.soft_role(self._role)) if i else theme.c(self._role, 0.30))
+            p.setBrush(theme.c(theme.soft_role(self._role)) if i == 0 else theme.c("pressed"))
             p.drawRoundedRect(QRectF(0, y, w, self._row_h), 6, 6)
             p.setPen(theme.c("text"))
             p.drawText(QRectF(10, y, full - 16, self._row_h), Qt.AlignmentFlag.AlignVCenter,

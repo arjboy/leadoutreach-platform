@@ -92,7 +92,9 @@ class FnWorker(Worker):
 
 def scraper_available() -> tuple[bool, str]:
     try:
-        from .services.scraper import MapsScraper  # noqa: F401
+        import importlib
+
+        importlib.import_module("leadgen.services.scraper")
     except ImportError as exc:
         return False, str(exc)
     return True, ""

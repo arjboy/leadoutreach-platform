@@ -448,7 +448,7 @@ QPushButton[nav="true"] {{
 }}
 QPushButton[nav="true"]:hover {{ background: {p['hover']}; color: {p['text']}; }}
 QPushButton[nav="true"][active="true"] {{ background: {p['surface']}; color: {p['text']}; }}
-QPushButton[nav="true"]:disabled {{ color: {p['text_faint']}; }}
+QPushButton[nav="true"]:disabled {{ color: {p['text_faint']}; background: transparent; border: none; }}
 
 /* ---------- buttons ---------- */
 QPushButton, QToolButton {{
@@ -561,6 +561,7 @@ QHeaderView::section {{
     border-bottom: 1px solid {p['border']}; padding: 0 8px; font-size: 12px; font-weight: 600; min-height: 36px;
 }}
 QHeaderView::section:hover {{ color: {p['text']}; }}
+QTableWidget QHeaderView::section {{ padding-left: 12px; }}
 QHeaderView::down-arrow, QHeaderView::up-arrow {{ width: 0; height: 0; image: none; }}
 QTableCornerButton::section {{ background: {p['surface']}; border: none; }}
 
