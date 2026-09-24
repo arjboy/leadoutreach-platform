@@ -4,6 +4,12 @@ from __future__ import annotations
 import sys
 
 from PySide6.QtCore import Qt
+
+try:  # must be imported BEFORE the QApplication exists (QtWebEngine shares the GL context)
+    from PySide6 import QtWebEngineWidgets  # noqa: F401
+except ImportError:  # pragma: no cover - WhatsApp needs it, the rest of the app does not
+    QtWebEngineWidgets = None
+
 from PySide6.QtWidgets import QApplication
 
 from . import theme
@@ -28,7 +34,13 @@ def build(repo, show: bool = True):
     from .main_window import MainWindow
     from .pages.wizard import Wizard, first_run_needed
 
+    from . import runtime
+    from .pages import outreach as outreach_page
+
     ctx = AppContext(repo)
+    # ONE shared runtime per process: lazy WhatsApp session (no Chromium yet), runner controller, scheduler
+    runtime.attach(ctx)
+    outreach_page.install_queue_hook()          # Leads "Add to outreach queue" -> the enqueue dialog
     theme.manager().set_mode(repo.get_setting("theme", "system") or "system")
     state = {"window": None, "wizard": None}
 
@@ -55,6 +67,13 @@ def build(repo, show: bool = True):
     return ctx, state
 
 
+def shutdown(ctx) -> None:
+    """Stop runner threads, the scheduler and the WhatsApp session. Safe to call twice."""
+    rt = getattr(ctx, "runtime", None)
+    if rt is not None:
+        rt.shutdown()
+
+
 def run(argv: list[str] | None = None) -> int:
     from ..db.repo import Repo
 
@@ -62,7 +81,9 @@ def run(argv: list[str] | None = None) -> int:
     repo = Repo()
     ctx, state = build(repo)
     app._leadgen_state = (ctx, state)  # keep references alive
+    app.aboutToQuit.connect(lambda: shutdown(ctx))
     code = app.exec()
+    shutdown(ctx)
     ctx.wait_all(3000)
     repo.close()
     return code
