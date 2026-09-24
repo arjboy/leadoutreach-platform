@@ -267,13 +267,13 @@ def enqueue(repo: Any, lead_ids: Sequence[int], channel: str, template_id: int |
             if repo.is_suppressed(lead["phone_norm"], lead["email"]):
                 counts["suppressed"] += 1
                 continue
-            dup_statuses = ("pending", "sending", "needs_review") if allow_resend else \
-                ("pending", "sending", "sent", "needs_review")
-            if repo.has_queue_item(lid, channel, dup_statuses):
+            # "already sent" is judged by the contact-history window below, not by "ever sent"
+            if repo.has_queue_item(lid, channel, ("pending", "sending", "needs_review")):
                 counts["duplicate"] += 1
                 continue
-            if since and not allow_resend and repo.contacted_since(
-                    channel, repo.contact_target(channel, lead["phone_norm"], lead["email"]), since):
+            if since and not allow_resend and (repo.contacted_since(
+                    channel, repo.contact_target(channel, lead["phone_norm"], lead["email"]), since)
+                    or repo.lead_sent_since(lid, channel, since)):
                 counts["recently_contacted"] += 1
                 continue
             repo.add_queue_item(lid, channel, merge_template(body or "", lead, sender),
@@ -458,8 +458,9 @@ def check_eligibility(repo: Any, channel: str, item: Any, lead: Any, now: float,
         return "recently_contacted"
     days = repo.contact_history_days() if history_days is None else history_days
     if days > 0 and not _get(item, "override_history", 0):
+        since = utc_str(now - days * 86400)
         target = repo.contact_target(channel, lead["phone_norm"], lead["email"])
-        if target and repo.contacted_since(channel, target, utc_str(now - days * 86400)):
+        if (target and repo.contacted_since(channel, target, since)) or repo.lead_sent_since(lead["id"], channel, since):
             return "contact_history"
     return ""
 
@@ -696,7 +697,7 @@ class OutreachRunner:
         return self._send(item, lead, acct)
 
     def _skip(self, item: Any, lead: Any, reason: str) -> Step:
-        self.repo.set_queue_status(item["id"], "skipped", reason, error_code=reason)
+        self.repo.set_queue_status(item["id"], "skipped", reason, error_code=reason, at=utc_str(self.clock()))
         if lead is not None:
             self.repo.log_activity(lead["id"], "outreach_skipped", f"{self.channel}: {reason} (queue #{item['id']})",
                                    ts=utc_str(self.clock()))
@@ -720,7 +721,7 @@ class OutreachRunner:
         acct_id = acct.id if acct is not None else ""
         attempt = uuid.uuid4().hex
         # durable marker BEFORE the send call: a crash from here on leaves 'sending' -> needs_review on restart
-        if not self.repo.claim_queue_item(item["id"], attempt, acct_id):
+        if not self.repo.claim_queue_item(item["id"], attempt, acct_id, at=utc_str(self.clock())):
             return Step("skipped", item_id=item["id"], reason="claimed_elsewhere")
         self.attempts += 1
         if self.pool is not None and acct is not None:
@@ -768,7 +769,7 @@ class OutreachRunner:
         if ok:
             note = str(err or "")
             with repo.db.transaction():
-                repo.set_queue_status(item["id"], "sent", note, sent_at=ts, error_code="")
+                repo.set_queue_status(item["id"], "sent", note, sent_at=ts, error_code="", at=ts)
                 repo.add_contact(lead["id"], ch, target, acct_id, ts, "sent", item["id"], item["campaign_id"],
                                  lead["project_id"])
                 upd: dict[str, Any] = {"last_contacted": ts, "status": "sent"}
@@ -790,7 +791,7 @@ class OutreachRunner:
         text = str(err)
         if f.uncertain:
             with repo.db.transaction():
-                repo.set_queue_status(item["id"], "needs_review", text, error_code=code)
+                repo.set_queue_status(item["id"], "needs_review", text, error_code=code, at=ts)
                 repo.add_contact(lead["id"], ch, target, acct_id, ts, "needs_review", item["id"], item["campaign_id"],
                                  lead["project_id"], text)
                 repo.log_activity(lead["id"], "needs_review",
@@ -803,7 +804,7 @@ class OutreachRunner:
             self._auto_pause(f.pause or "ack_timeout", text)
             return Step("failed", item_id=item["id"], reason=code)
         with repo.db.transaction():
-            repo.set_queue_status(item["id"], "failed", text, error_code=code)
+            repo.set_queue_status(item["id"], "failed", text, error_code=code, at=ts)
             repo.add_contact(lead["id"], ch, target, acct_id, ts, "failed", item["id"], item["campaign_id"],
                              lead["project_id"], text)
             repo.log_activity(lead["id"], "failed", f"{ch} send failed{via}: {text} (queue #{item['id']})", ts=ts)

@@ -6,17 +6,18 @@ use these helpers so the SQL stays out of the widgets and is unit-testable.
 from __future__ import annotations
 
 import re
+import time
 from typing import Any, Mapping, Sequence
 
 from . import outreach
 from .phone import normalize_phone
 
-QUEUE_STATUSES = ("pending", "sending", "sent", "failed", "skipped")
+QUEUE_STATUSES = ("pending", "sending", "sent", "failed", "skipped", "needs_review")
 _LIKE_ESC = str.maketrans({"\\": "\\\\", "%": "\\%", "_": "\\_"})
 
 _SELECT = (
     "SELECT q.id, q.lead_id, q.channel, q.template_id, q.body, q.subject, q.scheduled_at, q.status, q.error, "
-    "q.sent_at, q.campaign_id, l.name AS lead_name, l.phone_norm, l.email AS lead_email, l.city AS lead_city, "
+    "q.sent_at, q.campaign_id, q.account_id, q.error_code, q.attempts, q.updated_at, l.name AS lead_name, l.phone_norm, l.email AS lead_email, l.city AS lead_city, "
     "l.project_id AS project_id, c.name AS campaign_name "
     "FROM outreach_queue q LEFT JOIN leads l ON l.id = q.lead_id LEFT JOIN campaigns c ON c.id = q.campaign_id"
 )
@@ -55,8 +56,8 @@ def query_queue(repo: Any, channel: str | None = None, statuses: Sequence[str] |
                 limit: int = 200, offset: int = 0) -> list[Any]:
     where, p = _where(channel, statuses, project_id, campaign_id, text)
     # newest activity first: sending, then pending in send order, then finished newest first
-    order = ("ORDER BY CASE q.status WHEN 'sending' THEN 0 WHEN 'pending' THEN 1 WHEN 'failed' THEN 2 "
-             "WHEN 'sent' THEN 3 ELSE 4 END, "
+    order = ("ORDER BY CASE q.status WHEN 'sending' THEN 0 WHEN 'needs_review' THEN 1 WHEN 'pending' THEN 2 "
+             "WHEN 'failed' THEN 3 WHEN 'sent' THEN 4 ELSE 5 END, "
              "CASE WHEN q.status = 'pending' THEN (q.scheduled_at IS NOT NULL) END, "
              "CASE WHEN q.status = 'pending' THEN q.scheduled_at END, "
              "CASE WHEN q.status = 'pending' THEN q.id END, "
@@ -134,11 +135,54 @@ def remove_items(repo: Any, ids: Sequence[int]) -> int:
             q = ", ".join("?" * len(ch))
             lead_ids = [r["lead_id"] for r in c.execute(
                 f"SELECT DISTINCT lead_id FROM outreach_queue WHERE id IN ({q}) AND status = 'pending'", ch)]
-            n += c.execute(f"DELETE FROM outreach_queue WHERE id IN ({q}) AND status != 'sending'", ch).rowcount
+            n += c.execute(f"DELETE FROM outreach_queue WHERE id IN ({q}) AND status NOT IN ('sending', "
+                           "'needs_review')", ch).rowcount
             for lid in lead_ids:
                 if not c.execute("SELECT 1 FROM outreach_queue WHERE lead_id = ? AND status IN ('pending','sending')",
                                  (lid,)).fetchone():
                     c.execute("UPDATE leads SET status = 'new' WHERE id = ? AND status = 'queued'", (lid,))
+    return n
+
+
+def resolve_review(repo: Any, ids: Sequence[int], resolution: str, now: str | None = None) -> int:
+    """The user's decision on 'needs_review' items (interrupted / unconfirmed sends). Nothing is retried by itself.
+
+    delivered  I checked: it WAS sent  -> 'sent' (counts as contacted; never messaged again inside the window)
+    retry      I checked: it was NOT sent -> back to 'pending' with the history override (so the runner may send it)
+    skip       drop it, do not send -> 'skipped'; it is recorded as not sent"""
+    if resolution not in ("delivered", "retry", "skip"):
+        raise ValueError(f"invalid resolution: {resolution}")
+    stamp = now or outreach.utc_str(time.time())
+    n = 0
+    with repo.db.transaction() as c:
+        for ch in _chunks(ids):
+            for r in c.execute(f"SELECT id, lead_id, channel, updated_at FROM outreach_queue WHERE status = "
+                               f"'needs_review' AND id IN ({', '.join('?' * len(ch))})", ch).fetchall():
+                qid, lid = r["id"], r["lead_id"]
+                if resolution == "delivered":
+                    c.execute("UPDATE outreach_queue SET status = 'sent', error = 'confirmed by you', "
+                              "error_code = '', sent_at = COALESCE(sent_at, ?), updated_at = ? WHERE id = ?",
+                              (r["updated_at"] or stamp, stamp, qid))
+                    repo.resolve_contact(qid, "sent")
+                    c.execute("UPDATE leads SET status = 'sent', last_contacted = ?, pipeline = CASE WHEN pipeline = "
+                              "'New' THEN 'Contacted' ELSE pipeline END WHERE id = ? AND status IN ('new','queued')",
+                              (r["updated_at"] or stamp, lid))
+                    detail = "review: confirmed it was sent"
+                elif resolution == "retry":
+                    c.execute("UPDATE outreach_queue SET status = 'pending', error = '', error_code = '', "
+                              "override_history = 1, updated_at = ? WHERE id = ?", (stamp, qid))
+                    repo.resolve_contact(qid, "failed")
+                    c.execute("UPDATE leads SET status = 'queued' WHERE id = ? AND status = 'new'", (lid,))
+                    detail = "review: not sent, back in the queue"
+                else:
+                    c.execute("UPDATE outreach_queue SET status = 'skipped', error = 'reviewed: not sent', "
+                              "error_code = 'cancelled', updated_at = ? WHERE id = ?", (stamp, qid))
+                    repo.resolve_contact(qid, "failed")
+                    detail = "review: not sent, dropped"
+                if lid is not None:
+                    c.execute("INSERT INTO activity(lead_id, ts, kind, detail) VALUES (?, ?, 'review', ?)",
+                              (lid, stamp, f"{r['channel']}: {detail} (queue #{qid})"))
+                n += 1
     return n
 
 
@@ -155,7 +199,8 @@ def lead_ids_for_items(repo: Any, ids: Sequence[int]) -> list[int]:
 # ---------------------------------------------------------------------------
 def plan_enqueue(repo: Any, lead_ids: Sequence[int], channel: str, allow_resend: bool = False,
                  preview: int = 3, body: str = "", subject: str = "",
-                 sender: Mapping[str, Any] | None = None) -> dict[str, Any]:
+                 sender: Mapping[str, Any] | None = None, history_days: int | None = None,
+                 now: float | None = None) -> dict[str, Any]:
     """Count what ``outreach.enqueue`` would do without writing anything.
 
     Returns {'counts': {queued, duplicate, suppressed, no_phone, no_email, opted_out, bad, missing, total},
@@ -163,12 +208,14 @@ def plan_enqueue(repo: Any, lead_ids: Sequence[int], channel: str, allow_resend:
     if channel not in outreach.CHANNELS:
         raise ValueError(f"invalid channel: {channel}")
     sender = sender if sender is not None else outreach.sender_from_settings(repo)
-    counts = dict.fromkeys(("queued", "duplicate", "suppressed", "no_phone", "no_email", "opted_out", "bad",
-                            "missing"), 0)
+    counts = dict.fromkeys(("queued", "duplicate", "recently_contacted", "suppressed", "no_phone", "no_email",
+                            "opted_out", "bad", "missing"), 0)
     eligible: list[int] = []
     previews: list[dict[str, Any]] = []
     seen: set[int] = set()
-    dup_statuses = ("pending", "sending") if allow_resend else ("pending", "sending", "sent")
+    dup_statuses = ("pending", "sending", "needs_review")      # "already sent" is judged by the history window
+    days = repo.contact_history_days() if history_days is None else int(history_days)
+    since = outreach.utc_str((time.time() if now is None else now) - days * 86400) if days > 0 else None
     for raw in lead_ids:
         lid = int(raw)
         if lid in seen:
@@ -190,6 +237,10 @@ def plan_enqueue(repo: Any, lead_ids: Sequence[int], channel: str, allow_resend:
             counts["suppressed"] += 1
         elif repo.has_queue_item(lid, channel, dup_statuses):
             counts["duplicate"] += 1
+        elif since and not allow_resend and (repo.contacted_since(
+                channel, repo.contact_target(channel, lead["phone_norm"], lead["email"]), since)
+                or repo.lead_sent_since(lid, channel, since)):
+            counts["recently_contacted"] += 1
         else:
             counts["queued"] += 1
             eligible.append(lid)
@@ -209,6 +260,7 @@ SKIP_LABELS = (
     ("bad", "marked as a bad number or address"),
     ("no_phone", "have no phone number"),
     ("no_email", "have no email address"),
+    ("recently_contacted", "contacted within the contact-history window"),
     ("duplicate", "already queued or sent"),
     ("missing", "no longer exist"),
 )

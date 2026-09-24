@@ -682,21 +682,22 @@ class Repo:
                         + cc, (channel, *cp))
         return row["s"] if row else None
 
-    def claim_queue_item(self, item_id: int, attempt_id: str = "", account_id: str | int = "") -> bool:
+    def claim_queue_item(self, item_id: int, attempt_id: str = "", account_id: str | int = "",
+                         at: str | None = None) -> bool:
         """Durable send marker: atomically move pending -> sending (with an attempt id and the account that will
         send it) BEFORE the send call. False if someone else changed the item first."""
         with self.db.transaction() as c:
             return c.execute(
                 "UPDATE outreach_queue SET status = 'sending', attempts = attempts + 1, attempt_id = ?, "
                 "account_id = ?, updated_at = ? WHERE id = ? AND status = 'pending'",
-                (attempt_id or "", str(account_id or ""), _now(), item_id)).rowcount == 1
+                (attempt_id or "", str(account_id or ""), at or _now(), item_id)).rowcount == 1
 
     def set_queue_status(self, item_id: int, status: str, error: str = "", sent_at: str | None = None,
-                         error_code: str | None = None) -> None:
+                         error_code: str | None = None, at: str | None = None) -> None:
         with self.db.transaction() as c:
             c.execute("UPDATE outreach_queue SET status = ?, error = ?, sent_at = COALESCE(?, sent_at), "
                       "error_code = COALESCE(?, error_code), updated_at = ? WHERE id = ?",
-                      (status, error or "", sent_at, error_code, _now(), item_id))
+                      (status, error or "", sent_at, error_code, at or _now(), item_id))
 
     def has_queue_item(self, lead_id: int, channel: str, statuses: Sequence[str] = ("pending", "sending", "sent"),
                        exclude_id: int | None = None) -> bool:
@@ -749,8 +750,9 @@ class Repo:
                 "l.project_id FROM outreach_queue q LEFT JOIN leads l ON l.id = q.lead_id "
                 f"WHERE q.status = 'sending'{cl}", p).fetchall()
             for r in rows:
-                c.execute("UPDATE outreach_queue SET status = 'needs_review', error = ?, error_code = 'interrupted', "
-                          "updated_at = ? WHERE id = ?", (message, now, r["id"]))
+                # updated_at stays the moment the send started: that is when the message may have gone out
+                c.execute("UPDATE outreach_queue SET status = 'needs_review', error = ?, error_code = 'interrupted' "
+                          "WHERE id = ?", (message, r["id"]))
                 target = (r["phone_norm"] if r["channel"] == "whatsapp" else (r["email"] or "").strip().lower()) or ""
                 if target:
                     c.execute("INSERT OR IGNORE INTO contact_history(lead_id, channel, target, account_id, ts, result, "

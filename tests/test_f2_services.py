@@ -33,7 +33,7 @@ def test_queue_query_filters_and_project(repo):
     assert queue_view.count_queue(repo, "whatsapp", text="%") == 0      # LIKE wildcards are escaped
     repo.set_queue_status(ids[0], "failed", "boom")
     assert queue_view.status_counts(repo, "whatsapp", project_id=p1) == {
-        "pending": 2, "sending": 0, "sent": 0, "failed": 1, "skipped": 0}
+        "pending": 2, "sending": 0, "sent": 0, "failed": 1, "skipped": 0, "needs_review": 0}
     rows = queue_view.query_queue(repo, "whatsapp", ["failed"], p1)
     assert [r["error"] for r in rows] == ["boom"] and rows[0]["lead_name"].startswith("A")
 

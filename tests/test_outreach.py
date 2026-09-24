@@ -189,8 +189,10 @@ def test_enqueue_dedupes_sent_unless_allow_resend(repo):
     enqueue(repo, [a], "whatsapp", body="one")
     item = repo.list_queue("whatsapp")[0]
     repo.set_queue_status(item["id"], "sent", sent_at=utc_str(T0))
-    assert enqueue(repo, [a], "whatsapp", body="two")["duplicate"] == 1
-    assert enqueue(repo, [a], "whatsapp", body="two", allow_resend=True)["queued"] == 1
+    assert enqueue(repo, [a], "whatsapp", body="two", now=T0)["recently_contacted"] == 1
+    assert enqueue(repo, [a], "whatsapp", body="two", now=T0 + 40 * 86400)["queued"] == 1      # outside the window
+    repo.cancel_pending("whatsapp")
+    assert enqueue(repo, [a], "whatsapp", body="two", allow_resend=True, now=T0)["queued"] == 1
     # a failed/skipped earlier item does not block re-queueing
     b = mk_lead(repo, 2)
     enqueue(repo, [b], "whatsapp", body="x")
