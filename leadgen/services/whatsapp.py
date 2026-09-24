@@ -33,6 +33,7 @@ log = logging.getLogger(__name__)
 
 STATUSES = ("starting", "qr", "connecting", "connected", "logged_out", "error")
 SEND_MODE_KEY = "wa.send_mode"        # 'active' (default) | 'rotate'
+VERSION_FETCH_KEY = "wa.version_fetch"  # 'off' (default) | 'auto': fall back to a GitHub version lookup by itself
 SENT_COUNTS_KEY = "wa.sent_counts"    # {"date": "YYYY-MM-DD", "counts": {"<account id>": n}} for per-account caps
 
 
@@ -103,6 +104,7 @@ class WhatsAppSession(QObject):
             out.append({
                 "id": int(r["id"]), "label": r["label"], "phone": live.get("phone") or r["phone"] or "",
                 "name": live.get("name") or "", "state": state, "qr": live.get("qr"),
+                "version_outdated": bool(live.get("versionOutdated")),
                 "pair_code": live.get("pairCode"), "detail": live.get("detail") or "",
                 "daily_cap": r["daily_cap"], "active": int(r["id"]) == active,
                 "sent_today": self.queue_sent_today(int(r["id"])),
@@ -126,17 +128,26 @@ class WhatsAppSession(QObject):
         self.connect_account(aid)
         return aid
 
-    def connect_account(self, account_id: int) -> None:
+    def connect_account(self, account_id: int, fetch_version: bool = False) -> None:
+        """(Re)connect an account. ``fetch_version=True`` is the user's explicit permission for ONE lookup of the
+        current WhatsApp Web version number on GitHub (only needed when WhatsApp rejects the built-in one)."""
         self._ensure_polling()
         self._cache[account_id] = {**self._cache.get(account_id, {}), "state": "starting", "qr": None,
-                                   "detail": "Starting..."}
+                                   "detail": "Starting...", "versionOutdated": False}
         self._refresh_aggregate()
-        self._submit(self._do_connect, account_id)
+        self._submit(self._do_connect, account_id, fetch_version)
 
-    def _do_connect(self, account_id: int) -> None:
+    def version_fetch_mode(self) -> str:
+        return "auto" if (self.repo.get_setting(VERSION_FETCH_KEY, "off") == "auto") else "off"
+
+    def set_version_fetch_mode(self, mode: str) -> None:
+        self.repo.set_setting(VERSION_FETCH_KEY, "auto" if mode == "auto" else "off")
+
+    def _do_connect(self, account_id: int, fetch_version: bool = False) -> None:
         d = paths.wa_account_dir(account_id)
         self.engine.ensure_running()
-        self.engine.connect(account_id, d)
+        self.engine.connect(account_id, d, fetch_version=fetch_version,
+                            version_fallback=self.version_fetch_mode() == "auto")
 
     def disconnect_account(self, account_id: int) -> None:
         self._submit(lambda: self.engine.disconnect(account_id) if self.engine.is_running() else None)
@@ -185,7 +196,8 @@ class WhatsAppSession(QObject):
         def job() -> None:
             self.engine.ensure_running()
             if (self._cache.get(account_id) or {}).get("state") in (None, "logged_out", "error"):
-                self.engine.connect(account_id, paths.wa_account_dir(account_id))
+                self.engine.connect(account_id, paths.wa_account_dir(account_id),
+                                    version_fallback=self.version_fetch_mode() == "auto")
                 time.sleep(0.5)
             code = self.engine.pair_code(account_id, digits_only(phone))
             self.pairCodeReady.emit(account_id, code)
@@ -212,7 +224,7 @@ class WhatsAppSession(QObject):
             aid = int(r["id"])
             d = paths.wa_accounts_dir() / str(aid)
             if _has_creds(d) and (self._cache.get(aid) or {}).get("state") in (None, "logged_out", "error"):
-                self.engine.connect(aid, d)
+                self.engine.connect(aid, d, version_fallback=self.version_fetch_mode() == "auto")
 
     def reload(self) -> None:
         self._started_boot = False
@@ -313,7 +325,7 @@ class WhatsAppSession(QObject):
         for r in self.repo.list_wa_accounts():
             d = paths.wa_accounts_dir() / str(r["id"])
             if _has_creds(d):
-                self.engine.connect(int(r["id"]), d)
+                self.engine.connect(int(r["id"]), d, version_fallback=self.version_fetch_mode() == "auto")
 
     def _apply(self, accs: list[dict]) -> None:
         known = {int(r["id"]) for r in self.repo.list_wa_accounts()}

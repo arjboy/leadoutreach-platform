@@ -83,7 +83,7 @@ class FakeBridge:
         aid, action = parts[1], parts[2]
         a = self.acct(aid)
         if action == "connect":
-            a.update(state="qr", qr="2@fake-qr-string,abc,def", hasAuth=True)
+            a.update(state="qr", qr="2@fake-qr-string,abc,def", hasAuth=True, versionOutdated=False)
             return 200, {"ok": True, **a}
         if action == "status":
             return 200, {"ok": True, **a}

@@ -603,3 +603,68 @@ def test_panel_typing_selector_and_timing_text(qapp, repo, bridge):
         panel.shutdown()
     finally:
         s.shutdown()
+
+
+# ------------------------------------------------------------------ WhatsApp Web version: pinned, GitHub only with permission
+def _connect_bodies(bridge):
+    return [b for _, p, b in bridge.requests if p.endswith("/connect")]
+
+
+def test_connect_never_asks_for_a_github_lookup_by_default(session, bridge, repo):
+    aid = session.add_account("V")
+    wait_for(lambda: _connect_bodies(bridge))
+    body = _connect_bodies(bridge)[-1]
+    assert "fetchVersion" not in body and "versionFallback" not in body     # pinned version, no network to GitHub
+    assert session.version_fetch_mode() == "off"
+
+
+def test_explicit_lookup_and_opt_in_fallback_are_passed_to_the_engine(session, bridge, repo):
+    aid = session.add_account("V")
+    wait_for(lambda: _connect_bodies(bridge))
+    session.connect_account(aid, fetch_version=True)                         # the user pressed "Look up and retry"
+    wait_for(lambda: len(_connect_bodies(bridge)) >= 2)
+    assert _connect_bodies(bridge)[-1]["fetchVersion"] is True
+    session.set_version_fetch_mode("auto")                                   # the user opted in to the fallback
+    assert repo.get_setting("wa.version_fetch") == "auto"
+    session.connect_account(aid)
+    wait_for(lambda: len(_connect_bodies(bridge)) >= 3)
+    last = _connect_bodies(bridge)[-1]
+    assert last.get("versionFallback") == "auto" and "fetchVersion" not in last
+    session.set_version_fetch_mode("whatever")
+    assert session.version_fetch_mode() == "off"
+
+
+def test_version_rejected_state_is_surfaced_and_panel_offers_one_time_lookup(qapp, repo, bridge):
+    from leadgen.services.whatsapp import WhatsAppSession
+    from leadgen.ui.widgets.whatsapp_panel import WhatsAppPanel
+    s = WhatsAppSession(repo=repo, engine=bridge.engine(), poll_s=0.05, rng=random.Random(4))
+    try:
+        aid = repo.add_wa_account("Old")
+        panel = WhatsAppPanel(repo=repo, session=s, autostart=False)
+        bridge.set_state(str(aid), "error", versionOutdated=True, detail="WhatsApp did not accept the version")
+        s.start()
+        wait_for(lambda: (s.account(aid) or {}).get("version_outdated"))
+        wait_for(lambda: not panel.version_box.isHidden())
+        assert "GitHub" in panel.version_text.text() and panel.version_auto.isChecked() is False
+        before = len(_connect_bodies(bridge))
+        panel.btn_version.click()
+        wait_for(lambda: len(_connect_bodies(bridge)) > before)
+        assert _connect_bodies(bridge)[-1]["fetchVersion"] is True and panel.version_box.isHidden()
+        panel.version_auto.setChecked(True)
+        assert repo.get_setting("wa.version_fetch") == "auto"
+        panel.shutdown()
+    finally:
+        s.shutdown()
+
+
+def test_pinned_version_file_and_bridge_do_not_fetch_by_default():
+    import json
+    root = Path(__file__).resolve().parent.parent / "leadgen" / "wa_engine"
+    pin = json.loads((root / "wa_version.json").read_text(encoding="utf-8"))["version"]
+    assert len(pin) == 3 and all(isinstance(n, int) for n in pin) and pin[0] == 2
+    js = (root / "bridge.js").read_text(encoding="utf-8")
+    assert "cachedVersion || PINNED_VERSION" in js and "await resolveVersion();" in js
+    # the only call site of the lookup is guarded by the explicit per-connect flag
+    guarded = js.split("async function versionFor(a) {")[1].split("}\n")[0]
+    assert "if (a.fetchVersion)" in guarded
+    assert js.count("resolveVersion()") == 2         # its definition and the single guarded call

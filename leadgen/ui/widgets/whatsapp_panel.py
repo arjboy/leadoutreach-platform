@@ -15,7 +15,7 @@ from typing import Any
 
 from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import (QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QSizePolicy, QSpinBox,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QSizePolicy, QSpinBox,
                                QVBoxLayout, QWidget)
 
 from ...services import wa_baileys as wb
@@ -227,6 +227,20 @@ class WhatsAppPanel(QWidget):
         self.privacy = label(PRIVACY_TEXT, "small", wrap=True)
         root.addWidget(self.privacy)
 
+        # ---- WhatsApp Web version: pinned; a GitHub lookup only ever happens with the user's permission
+        self.version_box = QFrame()
+        self.version_box.setProperty("notice", "warning")
+        vl = QHBoxLayout(self.version_box)
+        vl.setContentsMargins(12, 10, 12, 10)
+        self.version_text = label("WhatsApp did not accept the WhatsApp Web version number built into LeadGen. "
+                                  "Allow ONE lookup of the current number on GitHub (raw.githubusercontent.com) "
+                                  "and retry?", wrap=True)
+        self.btn_version = button("Look up and retry", variant="primary", size="sm")
+        vl.addWidget(self.version_text, 1)
+        vl.addWidget(self.btn_version, 0, Qt.AlignmentFlag.AlignTop)
+        self.version_box.hide()
+        root.addWidget(self.version_box)
+
         # ---- linking card (QR / pairing code)
         self.link = Card("Link a WhatsApp account")
         self.link_steps = label(LINK_STEPS, wrap=True)
@@ -302,6 +316,11 @@ class WhatsAppPanel(QWidget):
         typing_row.addWidget(self.typing)
         typing_row.addStretch(1)
         self.accounts_card.add(typing_row)
+        self.version_auto = QCheckBox("If WhatsApp rejects LeadGen's built-in version number, look it up on GitHub "
+                                      "automatically (off = ask me first)")
+        self.version_auto.setToolTip("LeadGen never contacts GitHub by itself. Only when this is on, or when you "
+                                     "press 'Look up and retry', one request goes to raw.githubusercontent.com.")
+        self.accounts_card.add(self.version_auto)
         self.accounts_card.add(label("Natural is safer for bulk sending: WhatsApp sees a human-like pause before each "
                                      "message. Test messages below are always sent instantly.", "small", wrap=True))
         root.addWidget(self.accounts_card)
@@ -340,6 +359,8 @@ class WhatsAppPanel(QWidget):
         self.btn_link_cancel.clicked.connect(self.cancel_link)
         self.mode.currentIndexChanged.connect(lambda _i: self.session.set_send_mode(self.mode.currentData()))
         self.typing.currentIndexChanged.connect(lambda _i: self.session.set_typing_mode(self.typing.currentData()))
+        self.version_auto.toggled.connect(lambda on: self.session.set_version_fetch_mode("auto" if on else "off"))
+        self.btn_version.clicked.connect(self._lookup_version)
         s = self.session
         s.statusChanged.connect(self._on_status)
         s.detailChanged.connect(self._on_detail)
@@ -366,6 +387,9 @@ class WhatsAppPanel(QWidget):
         self.typing.blockSignals(True)
         self.typing.setCurrentIndex(max(0, self.typing.findData(self.session.typing_mode())))
         self.typing.blockSignals(False)
+        self.version_auto.blockSignals(True)
+        self.version_auto.setChecked(self.session.version_fetch_mode() == "auto")
+        self.version_auto.blockSignals(False)
         self.refresh_accounts()
         self._on_status(self.session.status)
         self._on_detail(self.session.detail)
@@ -434,7 +458,15 @@ class WhatsAppPanel(QWidget):
             self.rows_lay.addWidget(r)
             self._rows.append(r)
         self.empty.setVisible(not accs)
+        self._outdated = [a["id"] for a in accs if a.get("version_outdated")]
+        self.version_box.setVisible(bool(self._outdated))
         self._update_link()
+
+    def _lookup_version(self) -> None:
+        """The user allowed ONE GitHub lookup of the WhatsApp Web version number: reconnect with it."""
+        for aid in list(getattr(self, "_outdated", [])):
+            self.session.connect_account(aid, fetch_version=True)
+        self.version_box.hide()
 
     def _on_account_status(self, aid: int, state: str) -> None:
         if self._link_id == aid and state == "connected":

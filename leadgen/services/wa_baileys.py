@@ -392,8 +392,19 @@ class WaEngine:
     def list_accounts(self) -> list[dict]:
         return self.request("GET", "/accounts", timeout=8, autostart=False).get("accounts", [])
 
-    def connect(self, account_id: int | str, auth_dir: str | Path) -> dict:
-        return self.request("POST", f"/accounts/{account_id}/connect", {"authDir": str(auth_dir)}, timeout=15)
+    def connect(self, account_id: int | str, auth_dir: str | Path, fetch_version: bool = False,
+                version_fallback: bool = False) -> dict:
+        """Start / resume an account's socket.
+
+        PRIVACY: by default the engine presents its PINNED WhatsApp Web version and never contacts GitHub.
+        ``fetch_version`` = the user explicitly allowed ONE lookup of the current version number now;
+        ``version_fallback`` = the user opted in to doing that automatically if WhatsApp rejects the pinned one."""
+        body: dict[str, Any] = {"authDir": str(auth_dir)}
+        if fetch_version:
+            body["fetchVersion"] = True
+        if version_fallback:
+            body["versionFallback"] = "auto"
+        return self.request("POST", f"/accounts/{account_id}/connect", body, timeout=15)
 
     def status(self, account_id: int | str) -> dict:
         return self.request("GET", f"/accounts/{account_id}/status", timeout=8)
