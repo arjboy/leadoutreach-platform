@@ -141,3 +141,21 @@ state that all data is stored locally and nothing is kept by us.
    buttons: Select all, Clear all, per-row toggling, plus actions "Remove selected & continue", "Keep all & send again", "Cancel";
    live count of how many will be added. Applies the contact-history window from item 2 as the definition of "already contacted"
    but the dialog lists ALL prior contact regardless of the window, showing how long ago.
+
+## Milestone L - Licensing (owner request)
+Design and honest limits: `docs/LICENSING.md`; wire contract: `docs/LICENSE_API.md` (shared by the client, the production
+Cloudflare Worker + D1 server and the offline reference server).
+1. Keys `LGEN-XXXX-XXXX-XXXX-XXXX-CCCC` (80 random bits + checksum), server stores only HMAC-SHA256 hashes. Plans `week` (7 d),
+   `year` (365 d), `lifetime`; the term starts at first activation. Single redemption bound to the first machine; only an admin
+   reset frees it (audit-logged, term clock kept). Optional `redeem_by` on unredeemed keys.
+2. Machine fingerprint (MachineGuid, CPU id, disk serial, baseboard/UUID; salted SHA-256; fuzzy match >= 2 components).
+3. Server returns Ed25519-signed tokens (7-day offline grace) carrying plan, term end, features and the `engine_key`; heartbeat at
+   launch and about every 6 h also delivers announcements and release/update info (mandatory-update aware).
+4. Client `leadgen/licensing/` (no UI): fingerprint, token verify, DPAPI store + clock-rollback guard, activate/refresh/status,
+   background refresher, `guard` (`require_license`, `is_licensed`, `feature_enabled`, `checkpoint`, `@licensed`), integrity
+   manifest self-check, protected WhatsApp-engine payload (`unlock_engine`), optional counts-only usage stats
+   (`share_usage_stats`, default ON, disclosed), announcements/update info.
+5. Build: `build/prepare_protected_engine.py`, `build/make_manifest.py`, `build/compile_notes.md` (Nuitka plan, not run).
+6. Privacy: the app is NOT "no servers": licensing traffic is documented with exact wording in `docs/LICENSING.md` section 7.
+7. Tests: `tests/test_licensing_server.py`, `tests/test_licensing_client.py`, `tests/test_licensing_e2e.py` (real localhost
+   server + admin CLI). UI wiring at app startup, production hosting and the Nuitka build remain to do.
