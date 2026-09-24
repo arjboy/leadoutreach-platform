@@ -192,8 +192,10 @@ class MapsScraper:
                  on_progress: Callable[[int, int, str], None] | None = None,
                  on_lead: Callable[[int, str, bool], None] | None = None,
                  driver_factory: Callable[[], object] | None = None,
-                 scroll_pause: float = SCROLL_PAUSE, page_timeout: float = PAGE_LOAD_TIMEOUT) -> None:
+                 scroll_pause: float = SCROLL_PAUSE, page_timeout: float = PAGE_LOAD_TIMEOUT,
+                 project_id: int | None = None) -> None:
         self.repo = repo
+        self.project_id = project_id  # None = resolved (active/default project) when run() starts
         self.headless = headless
         self.delay = delay
         self.default_cc = default_cc
@@ -351,6 +353,7 @@ class MapsScraper:
         stats = {"queries": 0, "found": 0, "new": 0, "duplicates": 0, "skipped": 0,
                  "cancelled": False, "error": None}
         pairs = [(n.strip(), c.strip()) for n in niches for c in cities if n.strip() and c.strip()]
+        pid = self.project_id if self.project_id is not None else self.repo.resolve_project_id()
         driver = None
         try:
             try:
@@ -367,7 +370,7 @@ class MapsScraper:
                 phase = f"Query {qi}/{len(pairs)}: {niche} in {city}"
                 self._log(phase)
                 self._progress(0, 0, phase + " - searching")
-                sid = self.repo.start_search(niche, city)
+                sid = self.repo.start_search(niche, city, pid)
                 q_found = q_new = 0
                 status = "done"
                 try:
@@ -377,7 +380,7 @@ class MapsScraper:
                     for i, link in enumerate(links, 1):
                         self._checkpoint()
                         self._progress(i - 1, total, f"{phase} - place {i}/{total}")
-                        if self.repo.place_url_exists(link):
+                        if self.repo.place_url_exists(link, pid):
                             stats["duplicates"] += 1
                             continue
                         try:
@@ -396,7 +399,7 @@ class MapsScraper:
                                 and data["rating"] < min_rating:
                             stats["skipped"] += 1
                         else:
-                            lead_id, is_new = self._save(data, link, niche, city)
+                            lead_id, is_new = self._save(data, link, niche, city, pid)
                             if is_new:
                                 stats["new"] += 1
                                 q_new += 1
@@ -439,7 +442,8 @@ class MapsScraper:
                     pass
         return stats
 
-    def _save(self, data: dict, link: str, niche: str, city: str) -> tuple[int, bool]:
+    def _save(self, data: dict, link: str, niche: str, city: str,
+              project_id: int | None = None) -> tuple[int, bool]:
         phone_norm = normalize_phone(data.get("phone"), self.default_cc)
         lead = {
             "place_url": link,
@@ -456,4 +460,4 @@ class MapsScraper:
             "score": score_lead(data.get("rating"), data.get("website"), data.get("reviews"),
                                 self.score_threshold),
         }
-        return self.repo.upsert_lead(lead)
+        return self.repo.upsert_lead(lead, project_id if project_id is not None else self.project_id)

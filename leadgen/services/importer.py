@@ -47,7 +47,8 @@ def _map_row(raw: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _import_rows(rows: Iterable[dict[str, Any]], repo: Repo, default_cc: str, source: str) -> dict[str, int]:
+def _import_rows(rows: Iterable[dict[str, Any]], repo: Repo, default_cc: str, source: str,
+                 project_id: int | None = None) -> dict[str, int]:
     counts = {"added": 0, "duplicate": 0, "invalid": 0}
     with repo.db.transaction():
         for raw in rows:
@@ -66,7 +67,7 @@ def _import_rows(rows: Iterable[dict[str, Any]], repo: Repo, default_cc: str, so
                 "source": source,
                 "consent": f"{source}_import",
             }
-            _, created = repo.upsert_lead(lead)
+            _, created = repo.upsert_lead(lead, project_id)
             counts["added" if created else "duplicate"] += 1
     return counts
 
@@ -76,11 +77,11 @@ def _read_csv(path: Path) -> Iterator[dict[str, Any]]:
         yield from csv.DictReader(fh)
 
 
-def import_csv(path: str | Path, repo: Repo, default_cc: str = "91") -> dict[str, int]:
-    return _import_rows(_read_csv(Path(path)), repo, default_cc, "csv")
+def import_csv(path: str | Path, repo: Repo, default_cc: str = "91", project_id: int | None = None) -> dict[str, int]:
+    return _import_rows(_read_csv(Path(path)), repo, default_cc, "csv", project_id)
 
 
-def import_xlsx(path: str | Path, repo: Repo, default_cc: str = "91") -> dict[str, int]:
+def import_xlsx(path: str | Path, repo: Repo, default_cc: str = "91", project_id: int | None = None) -> dict[str, int]:
     from openpyxl import load_workbook
 
     wb = load_workbook(path, read_only=True, data_only=True)
@@ -91,7 +92,7 @@ def import_xlsx(path: str | Path, repo: Repo, default_cc: str = "91") -> dict[st
             return {"added": 0, "duplicate": 0, "invalid": 0}
         keys = [str(h) if h is not None else "" for h in header]
         rows = (dict(zip(keys, r)) for r in it if any(v not in (None, "") for v in r))
-        return _import_rows(rows, repo, default_cc, "xlsx")
+        return _import_rows(rows, repo, default_cc, "xlsx", project_id)
     finally:
         wb.close()
 
@@ -100,7 +101,11 @@ def _legacy_columns(conn: sqlite3.Connection, table: str) -> set[str]:
     return {r[1] for r in conn.execute(f'PRAGMA table_info("{table}")')}
 
 
-def import_legacy_db(legacy_path: str | Path, repo: Repo, default_cc: str = "91") -> dict[str, int]:
+LEGACY_PROJECT_NAME = "Legacy import"
+
+
+def import_legacy_db(legacy_path: str | Path, repo: Repo, default_cc: str = "91",
+                     project_id: int | None = None) -> dict[str, int]:
     uri = Path(legacy_path).resolve().as_uri() + "?mode=ro"
     legacy = sqlite3.connect(uri, uri=True)
     legacy.row_factory = sqlite3.Row
@@ -108,6 +113,10 @@ def import_legacy_db(legacy_path: str | Path, repo: Repo, default_cc: str = "91"
     try:
         tables = {r[0] for r in legacy.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         with repo.db.transaction():
+            if project_id is None:  # no target given: use (or create) the dedicated "Legacy import" project
+                row = repo._one("SELECT id FROM projects WHERE name = ? COLLATE NOCASE", (LEGACY_PROJECT_NAME,))
+                project_id = row["id"] if row else repo.create_project(
+                    LEGACY_PROJECT_NAME, description="Imported from the legacy lead-gen database.")
             if "leads" in tables:
                 for row in legacy.execute("SELECT * FROM leads"):
                     r = dict(row)
@@ -135,7 +144,7 @@ def import_legacy_db(legacy_path: str | Path, repo: Repo, default_cc: str = "91"
                     }
                     if r.get("first_seen"):
                         lead["created_at"] = r["first_seen"]
-                    _, created = repo.upsert_lead(lead)
+                    _, created = repo.upsert_lead(lead, project_id)
                     counts["added" if created else "duplicate"] += 1
             if "optouts" in tables:
                 cols = _legacy_columns(legacy, "optouts")

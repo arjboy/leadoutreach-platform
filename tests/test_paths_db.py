@@ -32,14 +32,14 @@ def test_paths_dev(monkeypatch):
 
 def test_migrations_idempotent(data_dir):
     db = Database(paths.db_path())
-    assert migrate(db) == 1
-    assert migrate(db) == 1
-    assert current_version(db) == 1
-    assert db.conn().execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 1
+    assert migrate(db) == 2
+    assert migrate(db) == 2
+    assert current_version(db) == 2
+    assert db.conn().execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 2
     Repo(db)
     names = {r[0] for r in db.conn().execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"leads", "activity", "templates", "suppression", "searches", "outreach_queue", "campaigns",
-            "settings", "saved_views", "schema_version"} <= names
+            "settings", "saved_views", "schema_version", "projects"} <= names
 
 
 def test_pragmas(repo):
@@ -70,13 +70,16 @@ def test_thread_local_connections(repo):
 
 
 def test_unique_indexes(repo):
-    repo.upsert_lead({"name": "X", "phone": "9893199370", "place_url": "u"})
+    lid, _ = repo.upsert_lead({"name": "X", "phone": "9893199370", "place_url": "u"})
+    pid = repo.get_lead(lid)["project_id"]  # uniqueness is per project (see test_projects.py)
     with pytest.raises(sqlite3.IntegrityError):
         repo.db.conn().execute(
-            "INSERT INTO leads(name, phone_norm, created_at, updated_at) VALUES ('Y','919893199370','t','t')")
+            "INSERT INTO leads(name, phone_norm, project_id, created_at, updated_at) "
+            "VALUES ('Y','919893199370',?,'t','t')", (pid,))
     with pytest.raises(sqlite3.IntegrityError):
         repo.db.conn().execute(
-            "INSERT INTO leads(name, place_url, created_at, updated_at) VALUES ('Y','u','t','t')")
+            "INSERT INTO leads(name, place_url, project_id, created_at, updated_at) VALUES ('Y','u',?,'t','t')",
+            (pid,))
     c = repo.db.conn()
     c.execute("INSERT INTO leads(name, created_at, updated_at) VALUES ('P','t','t')")
     c.execute("INSERT INTO leads(name, created_at, updated_at) VALUES ('Q','t','t')")

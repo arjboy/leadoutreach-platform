@@ -200,7 +200,7 @@ class Limits:
 def enqueue(repo: Any, lead_ids: Sequence[int], channel: str, template_id: int | None = None,
             body: str | None = None, subject: str | None = None, campaign_id: int | None = None,
             schedule_start: Any = None, sender: Mapping[str, Any] | None = None,
-            allow_resend: bool = False) -> dict[str, int]:
+            allow_resend: bool = False, project_id: int | None = None) -> dict[str, int]:
     """Queue one message per lead. Body/subject are merged NOW (what you preview is what gets sent).
 
     Returns counts: queued, duplicate, suppressed, no_phone, no_email, opted_out, bad, missing, total."""
@@ -224,6 +224,8 @@ def enqueue(repo: Any, lead_ids: Sequence[int], channel: str, template_id: int |
                             "missing"), 0)
     seen: set[int] = set()
     with repo.db.transaction():
+        if campaign_id is not None and project_id is not None:
+            repo.set_campaign_project(campaign_id, project_id)  # only fills a campaign that has no project yet
         for raw_id in lead_ids:
             lid = int(raw_id)
             if lid in seen:

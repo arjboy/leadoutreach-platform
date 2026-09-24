@@ -109,7 +109,54 @@ CREATE TABLE saved_views (
 );
 """
 
-MIGRATIONS: list[tuple[int, str]] = [(1, _V1)]
+# Fixed palette for project colours (auto-assigned in order; the first one is used for the migrated "General").
+PROJECT_PALETTE: tuple[str, ...] = (
+    "#6366F1", "#10B981", "#F59E0B", "#EF4444", "#3B82F6", "#EC4899", "#14B8A6", "#8B5CF6", "#F97316", "#84CC16",
+)
+
+# v2: projects. Dedupe becomes per project; the global unique indexes are replaced by per-project ones. The
+# COALESCE(project_id, 0) makes NULL project ids collide with each other instead of slipping through.
+_V2 = f"""
+CREATE TABLE projects (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  client TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '',
+  color TEXT NOT NULL DEFAULT '{PROJECT_PALETTE[0]}',
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','archived')),
+  created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX ux_projects_name ON projects(name COLLATE NOCASE);
+
+ALTER TABLE leads ADD COLUMN project_id INTEGER REFERENCES projects(id);
+ALTER TABLE searches ADD COLUMN project_id INTEGER REFERENCES projects(id);
+ALTER TABLE campaigns ADD COLUMN project_id INTEGER REFERENCES projects(id);
+
+DROP INDEX ux_leads_phone_norm;
+DROP INDEX ux_leads_place_url;
+CREATE UNIQUE INDEX ux_leads_proj_phone_norm ON leads(COALESCE(project_id, 0), phone_norm) WHERE phone_norm != '';
+CREATE UNIQUE INDEX ux_leads_proj_place_url ON leads(COALESCE(project_id, 0), place_url) WHERE place_url IS NOT NULL;
+CREATE INDEX ix_leads_project ON leads(project_id);
+CREATE INDEX ix_leads_proj_score ON leads(project_id, score);
+CREATE INDEX ix_leads_proj_pipeline ON leads(project_id, pipeline);
+CREATE INDEX ix_leads_proj_created ON leads(project_id, created_at);
+CREATE INDEX ix_leads_proj_name_city ON leads(project_id, name, city);
+CREATE INDEX ix_searches_project ON searches(project_id);
+CREATE INDEX ix_campaigns_project ON campaigns(project_id);
+
+INSERT INTO projects(name, client, description, color, status, created_at)
+  SELECT 'General', '', 'Leads that existed before projects were introduced.', '{PROJECT_PALETTE[0]}', 'active',
+         datetime('now')
+  WHERE EXISTS (SELECT 1 FROM leads);
+UPDATE leads SET project_id = (SELECT id FROM projects WHERE name = 'General' COLLATE NOCASE)
+  WHERE EXISTS (SELECT 1 FROM projects);
+UPDATE searches SET project_id = (SELECT id FROM projects WHERE name = 'General' COLLATE NOCASE)
+  WHERE EXISTS (SELECT 1 FROM projects);
+UPDATE campaigns SET project_id = (SELECT id FROM projects WHERE name = 'General' COLLATE NOCASE)
+  WHERE EXISTS (SELECT 1 FROM projects);
+"""
+
+MIGRATIONS: list[tuple[int, str]] = [(1, _V1), (2, _V2)]
 
 
 def current_version(db: Database) -> int:
@@ -126,9 +173,14 @@ def migrate(db: Database) -> int:
         if version <= ver:
             continue
         # executescript manages its own transaction boundaries, so the version bump is inside the script
-        c.executescript(
-            f"BEGIN;\n{sql}\n"
-            f"INSERT INTO schema_version(version, applied_at) VALUES ({int(version)}, datetime('now'));\nCOMMIT;"
-        )
+        try:
+            c.executescript(
+                f"BEGIN;\n{sql}\n"
+                f"INSERT INTO schema_version(version, applied_at) VALUES ({int(version)}, datetime('now'));\nCOMMIT;"
+            )
+        except Exception:
+            if c.in_transaction:  # a failed script must not leave a half-applied migration open
+                c.execute("ROLLBACK")
+            raise
         ver = version
     return ver

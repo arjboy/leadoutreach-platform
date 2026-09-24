@@ -6,41 +6,54 @@ from typing import Any, Iterable, Mapping
 from ..db.repo import Repo
 
 EXPORT_COLUMNS = (
-    "name", "phone", "phone_norm", "email", "website", "instagram", "address", "city", "niche", "rating", "reviews",
+    "name", "project", "phone", "phone_norm", "email", "website", "instagram", "address", "city", "niche", "rating", "reviews",
     "score", "pipeline", "status", "tags", "notes", "source", "consent", "place_url", "created_at", "last_contacted",
 )
 
 
-def _rows(rows: Iterable[Mapping[str, Any]] | None, repo: Repo | None, filters: dict[str, Any] | None):
+def _rows(rows: Iterable[Mapping[str, Any]] | None, repo: Repo | None, filters: dict[str, Any] | None,
+          project_id: int | None = None):
     if rows is not None:
         return rows
     if repo is None:
         raise ValueError("either rows or repo is required")
+    if project_id is not None:
+        filters = {**(filters or {}), "project_id": project_id}
     return repo.iter_leads(filters)
 
 
+def _cell(r: Mapping[str, Any], col: str) -> Any:
+    """Row value for an export column; 'project' comes from the joined project_name (blank if the row lacks it)."""
+    if col == "project":
+        try:
+            return r["project_name"] or ""
+        except (KeyError, IndexError):
+            return ""
+    return "" if r[col] is None else r[col]
+
+
 def export_csv(path: str | Path, rows: Iterable[Mapping[str, Any]] | None = None, repo: Repo | None = None,
-               filters: dict[str, Any] | None = None) -> int:
+               filters: dict[str, Any] | None = None, project_id: int | None = None) -> int:
     n = 0
     with open(path, "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.writer(fh)
         w.writerow(EXPORT_COLUMNS)
-        for r in _rows(rows, repo, filters):
-            w.writerow(["" if r[c] is None else r[c] for c in EXPORT_COLUMNS])
+        for r in _rows(rows, repo, filters, project_id):
+            w.writerow([_cell(r, c) for c in EXPORT_COLUMNS])
             n += 1
     return n
 
 
 def export_xlsx(path: str | Path, rows: Iterable[Mapping[str, Any]] | None = None, repo: Repo | None = None,
-                filters: dict[str, Any] | None = None) -> int:
+                filters: dict[str, Any] | None = None, project_id: int | None = None) -> int:
     from openpyxl import Workbook
 
     wb = Workbook(write_only=True)
     ws = wb.create_sheet("Leads")
     ws.append(list(EXPORT_COLUMNS))
     n = 0
-    for r in _rows(rows, repo, filters):
-        ws.append([r[c] for c in EXPORT_COLUMNS])
+    for r in _rows(rows, repo, filters, project_id):
+        ws.append([_cell(r, c) if c == "project" else r[c] for c in EXPORT_COLUMNS])
         n += 1
     wb.save(path)
     return n
