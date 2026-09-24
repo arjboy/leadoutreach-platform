@@ -18,8 +18,8 @@ export async function overview(env: Env, now: number) {
   const d24 = now - DAY;
   const d7 = now - 7 * DAY;
   const d30 = now - 30 * DAY;
-  const day7 = dayString(d7);
-  const day30 = dayString(d30);
+  const day7 = dayString(now - 6 * DAY); // 7 calendar days incl. today
+  const day30 = dayString(now - 29 * DAY);
   const [devs, byStatus, byPlan, expiring, versions, countries, usage, agg7, agg30, recent, total] = await env.DB.batch([
     env.DB.prepare(
       `SELECT COUNT(*) AS total,

@@ -5,7 +5,7 @@ export const E = env as any;
 export const ADMIN = { authorization: "Bearer " + E.ADMIN_TOKEN, "content-type": "application/json" };
 
 export const hex = (c: string) => c.repeat(64);
-export function machine(seed = "a", parts: Record<string, string> = {}) {
+export function machine(seed = "a", parts: Record<string, string> = {}): { id_hash: string; parts: Record<string, string> } {
   return {
     id_hash: hex(seed),
     parts: { guid: hex("1"), cpu: hex("2"), disk: hex("3"), board: hex("4"), ...parts },

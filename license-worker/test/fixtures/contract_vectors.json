@@ -1,0 +1,30 @@
+{
+  "note": "Test-only secrets. Generated from docs/LICENSE_API.md by scripts/make-fixture.mjs.",
+  "key_vector": {
+    "hmac_secret_bytes_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "key": "LGEN-0123-4567-89AB-CDEF-SHS4",
+    "key_hash": "b437257b41c56dfc38e68a16a06c7b48d9b943468c1c4c499cab900004ac6b2b"
+  },
+  "token_vector": {
+    "seed_b64": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+    "public_key_b64": "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=",
+    "payload": {
+      "v": 1,
+      "license_id": "lic_1",
+      "plan": "week",
+      "machine_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "parts": {
+        "guid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "issued_at": 1700000000,
+      "token_expires_at": 1700604800,
+      "license_expires_at": null,
+      "features": [
+        "core"
+      ],
+      "engine_key": "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=",
+      "offline_grace_days": 7
+    },
+    "token": "LGT1.eyJlbmdpbmVfa2V5IjoiQ1FrSkNRa0pDUWtKQ1FrSkNRa0pDUWtKQ1FrSkNRa0pDUWtKQ1FrSkNRaz0iLCJmZWF0dXJlcyI6WyJjb3JlIl0sImlzc3VlZF9hdCI6MTcwMDAwMDAwMCwibGljZW5zZV9leHBpcmVzX2F0IjpudWxsLCJsaWNlbnNlX2lkIjoibGljXzEiLCJtYWNoaW5lX2hhc2giOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwib2ZmbGluZV9ncmFjZV9kYXlzIjo3LCJwYXJ0cyI6eyJndWlkIjoiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYiJ9LCJwbGFuIjoid2VlayIsInRva2VuX2V4cGlyZXNfYXQiOjE3MDA2MDQ4MDAsInYiOjF9.gy2yX767Bjx6I09ncoGYwPTSFkG0Rug_O_P-hOVeOWuc590TtxTgEcoY6rD1547vuELu1tJ9KRn75K5h8--OBw"
+  }
+}
