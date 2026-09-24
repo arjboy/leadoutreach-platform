@@ -32,6 +32,7 @@ export default {
 
     if (p === "/admin" || p.startsWith("/admin/")) {
       if (req.method !== "GET" && req.method !== "HEAD") return new Response("Method Not Allowed", { status: 405 });
+      if (p === "/admin") return Response.redirect(url.origin + "/admin/" + url.search, 308);
       let rel = p.slice("/admin".length) || "/";
       if (rel === "/") rel = "/index.html";
       const assetUrl = new URL(rel, url.origin);

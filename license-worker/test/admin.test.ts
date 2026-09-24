@@ -350,7 +350,8 @@ describe("announcements and releases", () => {
 
 describe("misc", () => {
   it("serves the admin SPA with a strict CSP", async () => {
-    const r = await call("/admin");
+    expect((await call("/admin")).status).toBe(308);
+    const r = await call("/admin/");
     expect(r.status).toBe(200);
     expect(r.headers.get("content-security-policy")).toContain("default-src 'none'");
     expect(r.headers.get("x-frame-options")).toBe("DENY");
