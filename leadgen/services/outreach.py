@@ -27,7 +27,7 @@ TS_FMT = "%Y-%m-%d %H:%M:%S"
 
 # Errors that describe the lead's data, not the health of the sending channel. They are marked
 # 'failed' but do NOT count toward the consecutive-failure abort.
-NON_FATAL_ERRORS = frozenset({"invalid_number", "invalid_email"})
+NON_FATAL_ERRORS = frozenset({"invalid_number", "invalid_email", "not_on_whatsapp"})
 
 # Words that usually mean "stop contacting me" in a reply. Only used to *flag* a reply for manual
 # marking (spec req. 7) - nothing is auto-opted-out.

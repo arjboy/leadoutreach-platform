@@ -39,3 +39,15 @@ def backups_dir() -> Path:
 
 def wa_profile_dir() -> Path:
     return _sub("wa_profile")
+
+
+def wa_accounts_dir() -> Path:
+    """Parent of every WhatsApp account's Baileys auth folder: <data>/wa_accounts/<account id>/."""
+    return _sub("wa_accounts")
+
+
+def wa_account_dir(account_id: int | str) -> Path:
+    """One account's auth folder (created on demand). Removing an account deletes ONLY this folder."""
+    p = wa_accounts_dir() / str(int(account_id))
+    p.mkdir(parents=True, exist_ok=True)
+    return p

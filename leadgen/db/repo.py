@@ -845,3 +845,74 @@ class Repo:
         finally:
             out.close()
         return dest
+
+    # ---- WhatsApp accounts (multi-account; auth folders live under paths.wa_accounts_dir()) ----
+    _WA_FIELDS = ("label", "phone", "jid", "status", "daily_cap", "last_connected")
+    ACTIVE_WA_KEY = "wa.active_account"
+
+    def add_wa_account(self, label: str = "", phone: str = "") -> int:
+        label = (label or "").strip()
+        with self.db.transaction() as c:
+            if not label:
+                n = c.execute("SELECT COUNT(*) AS n FROM whatsapp_accounts").fetchone()["n"]
+                label = f"Account {n + 1}"
+            cur = c.execute(
+                "INSERT INTO whatsapp_accounts(label, phone, status, created_at) VALUES (?, ?, 'logged_out', ?)",
+                (label, phone or "", _now()),
+            )
+            return int(cur.lastrowid)
+
+    def list_wa_accounts(self) -> list[sqlite3.Row]:
+        return self._q("SELECT * FROM whatsapp_accounts ORDER BY id")
+
+    def get_wa_account(self, account_id: int) -> sqlite3.Row | None:
+        return self._one("SELECT * FROM whatsapp_accounts WHERE id = ?", (int(account_id),))
+
+    def rename_wa_account(self, account_id: int, label: str) -> None:
+        label = (label or "").strip()
+        if not label:
+            raise ValueError("Give the account a name.")
+        self.update_wa_account(account_id, label=label)
+
+    def update_wa_account(self, account_id: int, **fields: Any) -> None:
+        bad = set(fields) - set(self._WA_FIELDS)
+        if bad:
+            raise ValueError(f"unknown whatsapp account field(s): {sorted(bad)}")
+        if not fields:
+            return
+        if "daily_cap" in fields and fields["daily_cap"] is not None:
+            fields["daily_cap"] = max(1, int(fields["daily_cap"]))
+        sets = ", ".join(f"{k} = ?" for k in fields)
+        with self.db.transaction() as c:
+            c.execute(f"UPDATE whatsapp_accounts SET {sets} WHERE id = ?", (*fields.values(), int(account_id)))
+
+    def set_wa_status(self, account_id: int, status: str, phone: str | None = None, jid: str | None = None) -> None:
+        """Record a connection status; stamps last_connected when it becomes 'connected'."""
+        f: dict[str, Any] = {"status": status}
+        if phone:
+            f["phone"] = phone
+        if jid:
+            f["jid"] = jid
+        if status == "connected":
+            f["last_connected"] = _now()
+        self.update_wa_account(account_id, **f)
+
+    def remove_wa_account(self, account_id: int) -> None:
+        """Delete the registry row only; the caller removes the auth folder (see services.wa_baileys)."""
+        with self.db.transaction() as c:
+            c.execute("DELETE FROM whatsapp_accounts WHERE id = ?", (int(account_id),))
+        if self.get_setting(self.ACTIVE_WA_KEY) == str(int(account_id)):
+            self.set_setting(self.ACTIVE_WA_KEY, "")
+
+    def get_active_wa_account_id(self) -> int | None:
+        """The account used for manual/test sends: the chosen one if it still exists, else the first."""
+        raw = self.get_setting(self.ACTIVE_WA_KEY, "") or ""
+        if raw.isdigit() and self.get_wa_account(int(raw)) is not None:
+            return int(raw)
+        row = self._one("SELECT id FROM whatsapp_accounts ORDER BY id LIMIT 1")
+        return None if row is None else int(row["id"])
+
+    def set_active_wa_account(self, account_id: int) -> None:
+        if self.get_wa_account(account_id) is None:
+            raise ValueError("No such WhatsApp account.")
+        self.set_setting(self.ACTIVE_WA_KEY, int(account_id))

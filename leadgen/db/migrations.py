@@ -156,7 +156,20 @@ UPDATE campaigns SET project_id = (SELECT id FROM projects WHERE name = 'General
   WHERE EXISTS (SELECT 1 FROM projects);
 """
 
-MIGRATIONS: list[tuple[int, str]] = [(1, _V1), (2, _V2)]
+_V3 = """
+CREATE TABLE whatsapp_accounts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  label TEXT NOT NULL DEFAULT '',
+  phone TEXT NOT NULL DEFAULT '',
+  jid TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'logged_out',
+  daily_cap INTEGER,
+  created_at TEXT NOT NULL,
+  last_connected TEXT
+);
+"""
+
+MIGRATIONS: list[tuple[int, str]] = [(1, _V1), (2, _V2), (3, _V3)]
 
 
 def current_version(db: Database) -> int:
