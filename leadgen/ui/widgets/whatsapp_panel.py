@@ -183,6 +183,7 @@ class WhatsAppPanel(QWidget):
         self._test_started = 0.0
         self._test_step = ""
         self._delivered = False
+        self._timings: dict = {}
         self._link_id: int | None = None
         self._qr_data = ""
         self._pair_mode = False
@@ -293,6 +294,16 @@ class WhatsAppPanel(QWidget):
         mode_row.addWidget(self.mode)
         mode_row.addStretch(1)
         self.accounts_card.add(mode_row)
+        typing_row = QHBoxLayout()
+        typing_row.addWidget(label("Typing pause in campaigns", "muted"))
+        self.typing = QComboBox()
+        for key in wb.TYPING_MODES[::-1]:
+            self.typing.addItem(wb.TYPING_MODE_TEXT[key], key)
+        typing_row.addWidget(self.typing)
+        typing_row.addStretch(1)
+        self.accounts_card.add(typing_row)
+        self.accounts_card.add(label("Natural is safer for bulk sending: WhatsApp sees a human-like pause before each "
+                                     "message. Test messages below are always sent instantly.", "small", wrap=True))
         root.addWidget(self.accounts_card)
 
         # ---- test message
@@ -328,6 +339,7 @@ class WhatsAppPanel(QWidget):
         self.btn_pair_go.clicked.connect(self._request_code)
         self.btn_link_cancel.clicked.connect(self.cancel_link)
         self.mode.currentIndexChanged.connect(lambda _i: self.session.set_send_mode(self.mode.currentData()))
+        self.typing.currentIndexChanged.connect(lambda _i: self.session.set_typing_mode(self.typing.currentData()))
         s = self.session
         s.statusChanged.connect(self._on_status)
         s.detailChanged.connect(self._on_detail)
@@ -338,6 +350,7 @@ class WhatsAppPanel(QWidget):
         s.actionFailed.connect(self._on_action_failed)
         s.sendProgress.connect(self._on_progress)
         s.sendFinished.connect(self._on_send_finished)
+        s.sendTimings.connect(self._on_timings)
         if _theme is not None:
             try:
                 _theme.on_change(lambda *_: (self._paint_pill(), self.refresh_accounts()), self)
@@ -350,6 +363,9 @@ class WhatsAppPanel(QWidget):
         self.mode.blockSignals(True)
         self.mode.setCurrentIndex(1 if self.session.send_mode() == "rotate" else 0)
         self.mode.blockSignals(False)
+        self.typing.blockSignals(True)
+        self.typing.setCurrentIndex(max(0, self.typing.findData(self.session.typing_mode())))
+        self.typing.blockSignals(False)
         self.refresh_accounts()
         self._on_status(self.session.status)
         self._on_detail(self.session.detail)
@@ -584,6 +600,7 @@ class WhatsAppPanel(QWidget):
         self._test_started = time.monotonic()
         self._test_step = "check"
         self._delivered = False
+        self._timings = {}
         self.btn_test.setEnabled(False)
         self.btn_cancel.setVisible(True)
         self._tick.start()
@@ -617,15 +634,38 @@ class WhatsAppPanel(QWidget):
         self.btn_test.setEnabled(self.session.is_connected())
         self.test_result.setText(text)
 
+    def _on_timings(self, token: str, timings: dict) -> None:
+        if token == self._test_token:
+            self._timings = dict(timings or {})
+
+    @staticmethod
+    def timing_text(t: dict) -> str:
+        """'check 310 ms | typing 0 ms | send + ack 820 ms | total 1.2 s' (empty when nothing was measured)."""
+        if not t:
+            return ""
+
+        def ms(v) -> str:
+            v = int(v or 0)
+            return f"{v} ms" if v < 1000 else f"{v / 1000:.1f} s"
+        bits = []
+        if "check_ms" in t:
+            bits.append(f"check {ms(t['check_ms'])}")
+        bits.append(f"typing {ms(t.get('typing_ms', 0))}")
+        bits.append(f"send + ack {ms(t.get('send_ms', 0))}")
+        bits.append(f"total {ms(t.get('total_ms', 0))}")
+        return " · ".join(bits)
+
     def _on_send_finished(self, token: str, ok: bool, error: str) -> None:
         if token != self._test_token:
             return
         el = time.monotonic() - self._test_started
+        tt = self.timing_text(self._timings)
+        tt = f"  [{tt}]" if tt else ""
         if ok:
             if self._delivered:
-                self._end_test(f"Delivered ✓  ({el:.1f}s)")
+                self._end_test(f"Delivered ✓  ({el:.1f}s){tt}")
             else:
-                self._end_test(f"Sent ✓  ({el:.1f}s). Not confirmed as delivered yet - the phone may be offline.")
+                self._end_test(f"Sent ✓  ({el:.1f}s){tt}. Not confirmed as delivered yet - the phone may be offline.")
         else:
             self._end_test("Not sent: " + wb.human(error or "send_failed"))
 

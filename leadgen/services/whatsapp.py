@@ -54,6 +54,7 @@ class WhatsAppSession(QObject):
     accountsChanged = Signal()             # accounts added / removed / renamed / active changed / cap changed
     accountStatusChanged = Signal(int, str)  # account id, state (adds 'pairing')
     sendProgress = Signal(str, str)        # token, step: check | typing | sending | sent | delivered
+    sendTimings = Signal(str, dict)        # token, {check_ms, typing_ms, send_ms, total_ms} (before sendFinished)
     pairCodeReady = Signal(int, str)       # account id, code
     actionFailed = Signal(str)             # plain-language error from a background action
 
@@ -379,6 +380,13 @@ class WhatsAppSession(QObject):
     def send_mode(self) -> str:
         return self._mode()
 
+    # ---- typing pause (wa.typing_mode: off | fast | natural)
+    def typing_mode(self) -> str:
+        return wb.normalize_typing_mode(self.repo.get_setting(wb.TYPING_MODE_KEY, wb.DEFAULT_TYPING_MODE))
+
+    def set_typing_mode(self, mode: str) -> None:
+        self.repo.set_setting(wb.TYPING_MODE_KEY, wb.normalize_typing_mode(mode))
+
     def sent_today(self, account_id: int) -> int:
         try:
             d = json.loads(self.repo.get_setting(SENT_COUNTS_KEY, "") or "{}")
@@ -431,8 +439,11 @@ class WhatsAppSession(QObject):
 
     def send_blocking(self, phone: str, text: str, account_id: int | None = None, tag: str = "",
                       connect_grace_s: float = 45.0, cancel: threading.Event | None = None,
-                      on_step: Any = None, check_first: bool = True, **flow_kw: Any) -> SendResult:
-        """Whole send flow on the CALLING thread (never call on the GUI thread)."""
+                      on_step: Any = None, check_first: bool = True, typing_mode: str | None = None,
+                      **flow_kw: Any) -> SendResult:
+        """Whole send flow on the CALLING thread (never call on the GUI thread).
+
+        ``typing_mode`` None = the campaign setting (``wa.typing_mode``, default natural)."""
         aid, err = self.pick_account(account_id)
         if aid is None:
             return SendResult(False, err or "not_connected")
@@ -444,8 +455,9 @@ class WhatsAppSession(QObject):
                 return SendResult(False, "engine_missing")
             except EngineError:
                 return SendResult(False, "engine_error")
+            mode = wb.normalize_typing_mode(typing_mode) if typing_mode else self.typing_mode()
             res = wb.send_flow(self.engine, aid, phone, text, rng=self.rng, connect_grace_s=connect_grace_s,
-                               cancel=cancel, on_step=on_step, check_first=check_first, **flow_kw)
+                               cancel=cancel, on_step=on_step, check_first=check_first, typing_mode=mode, **flow_kw)
             res.account_id = aid
             if res.ok:
                 self._count_sent(aid)
@@ -453,19 +465,23 @@ class WhatsAppSession(QObject):
         finally:
             self._busy -= 1
 
-    def send_message(self, token: str, phone_norm: str, text: str, account_id: int | None = None) -> None:
-        """Async send for UI buttons. Emits sendProgress steps, then sendFinished(token, ok, error code)."""
+    def send_message(self, token: str, phone_norm: str, text: str, account_id: int | None = None,
+                     typing_mode: str = "off") -> None:
+        """Async send for UI buttons (test messages: typing pause OFF by default so the test is fast).
+        Emits sendProgress steps, sendTimings, then sendFinished(token, ok, error code)."""
         ev = threading.Event()
         self._cancels[token] = ev
 
         def job() -> None:
             try:
                 res = self.send_blocking(phone_norm, text, account_id, tag=token, connect_grace_s=8.0, cancel=ev,
-                                         on_step=lambda s: self.sendProgress.emit(token, s), send_timeout=30.0)
+                                         on_step=lambda s: self.sendProgress.emit(token, s), send_timeout=30.0,
+                                         typing_mode=typing_mode)
                 if res.ok and res.message_id and not ev.is_set():
                     st = wb.wait_delivery(self.engine, res.account_id, res.message_id, timeout=8.0, cancel=ev)
                     if st in ("delivered", "read"):
                         self.sendProgress.emit(token, "delivered")
+                self.sendTimings.emit(token, dict(res.timings))
                 self.sendFinished.emit(token, res.ok, "" if res.ok else (res.error or "send_failed"))
             except Exception:  # noqa: BLE001
                 log.exception("send failed")

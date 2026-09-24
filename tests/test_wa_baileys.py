@@ -532,3 +532,74 @@ def test_real_bridge_reaches_qr(tmp_path):
         assert st.get("state") == "qr" and st["qr"]
     finally:
         e.stop()
+
+
+# ------------------------------------------------------------------ typing mode (off | fast | natural)
+def test_typing_delay_ranges_per_mode():
+    rng = random.Random(11)
+    assert {wb.typing_delay_ms("x" * n, rng, mode="off") for n in (1, 50, 5000)} == {0}
+    fast_short = [wb.typing_delay_ms("hi", rng, mode="fast") for _ in range(60)]
+    fast_long = [wb.typing_delay_ms("x" * 2000, rng, mode="fast") for _ in range(60)]
+    for v in fast_short + fast_long:
+        assert 600 <= v <= 1500                       # about 0.6-1.5 s regardless of length
+    assert abs(sum(fast_short) / 60 - sum(fast_long) / 60) < 250
+    nat = [wb.typing_delay_ms("x" * 120, rng, mode="natural") for _ in range(30)]
+    assert max(nat) > 1500 and wb.typing_delay_ms("x" * 100000, rng, mode="natural") == 8000
+    assert wb.typing_delay_ms("hi", rng) >= 700       # default = natural
+    assert wb.normalize_typing_mode("garbage") == "natural" and wb.normalize_typing_mode("OFF") == "off"
+
+
+def test_flow_typing_modes_and_timings(bridge, engine):
+    connected(bridge)
+    r_off = flow(engine, typing_mode="off")
+    r_fast = flow(engine, typing_mode="fast")
+    r_nat = flow(engine, typing_mode="natural")
+    typing = [b["typingMs"] for b in bridge.sent]
+    assert typing[0] == 0 and 600 <= typing[1] <= 1500 and 700 <= typing[2] <= 8000
+    assert r_off.ok and r_off.timings["typing_ms"] == 0
+    for k in ("check_ms", "typing_ms", "send_ms", "total_ms"):
+        assert k in r_off.timings and r_off.timings[k] >= 0
+    assert r_off.timings["total_ms"] >= r_off.timings["check_ms"] + r_off.timings["send_ms"]
+    assert r_fast.ok and r_nat.ok
+    # off still does the number check and waits for the ack
+    assert r_off.steps == ["check", "typing", "sending", "sent"] and r_off.ack == "sent"
+
+
+def test_session_campaign_default_natural_and_test_message_uses_off(session, bridge, repo):
+    aid = repo.add_wa_account("A")
+    connected(bridge, aid)
+    session.start()
+    wait_for(lambda: session.is_connected())
+    assert session.typing_mode() == "natural"                       # campaigns / scheduled runs
+    res = session.send_blocking("919812345678", "campaign hello")
+    assert res.ok and 700 <= bridge.sent[-1]["typingMs"] <= 8000
+    finished = []
+    timings = []
+    session.sendFinished.connect(lambda t, ok, e: finished.append((t, ok, e)))
+    session.sendTimings.connect(lambda t, d: timings.append((t, d)))
+    session.send_message("tok1", "919812345678", "test hello")     # test message defaults to typing OFF
+    wait_for(lambda: finished)
+    assert finished[0][1] and bridge.sent[-1]["text"] == "test hello" and bridge.sent[-1]["typingMs"] == 0
+    assert timings[0][0] == "tok1" and timings[0][1]["typing_ms"] == 0 and timings[0][1]["total_ms"] >= 0
+    session.set_typing_mode("fast")
+    assert session.typing_mode() == "fast" and repo.get_setting("wa.typing_mode") == "fast"
+    assert session.send_blocking("919812345678", "x").ok and 600 <= bridge.sent[-1]["typingMs"] <= 1500
+    session.set_typing_mode("nonsense")
+    assert session.typing_mode() == "natural"
+
+
+def test_panel_typing_selector_and_timing_text(qapp, repo, bridge):
+    from leadgen.services.whatsapp import WhatsAppSession
+    from leadgen.ui.widgets.whatsapp_panel import WhatsAppPanel
+    s = WhatsAppSession(repo=repo, engine=bridge.engine(), poll_s=0.05, rng=random.Random(4))
+    try:
+        panel = WhatsAppPanel(repo=repo, session=s, autostart=False)
+        assert panel.typing.currentData() == "natural" and panel.typing.count() == 3
+        panel.typing.setCurrentIndex(panel.typing.findData("off"))
+        assert repo.get_setting("wa.typing_mode") == "off"
+        txt = WhatsAppPanel.timing_text({"check_ms": 310, "typing_ms": 0, "send_ms": 820, "total_ms": 1200})
+        assert "check 310 ms" in txt and "typing 0 ms" in txt and "send + ack 820 ms" in txt and "total 1.2 s" in txt
+        assert WhatsAppPanel.timing_text({}) == ""
+        panel.shutdown()
+    finally:
+        s.shutdown()

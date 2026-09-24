@@ -459,15 +459,40 @@ class SendResult:
     ack: str = ""
     account_id: int | str = ""
     steps: list[str] = field(default_factory=list)
+    timings: dict[str, int] = field(default_factory=dict)   # check_ms / typing_ms / send_ms (send+ack) / total_ms
 
     @property
     def text(self) -> str | None:
         return None if self.ok else human(self.error)
 
 
-def typing_delay_ms(text: str, rng: random.Random | None = None, lo: int = 700, hi: int = 8000) -> int:
-    """Human-like 'typing...' time: a short think + ~35-60 ms per character, randomized and bounded."""
+TYPING_MODES = ("off", "fast", "natural")
+TYPING_MODE_KEY = "wa.typing_mode"
+DEFAULT_TYPING_MODE = "natural"      # campaigns / scheduled runs; test messages use "off" unless asked otherwise
+TYPING_MODE_TEXT = {
+    "off": "Off - instant send (fastest; least human-like)",
+    "fast": "Fast - about 1 second of typing",
+    "natural": "Natural - typing time follows message length (safest for bulk)",
+}
+
+
+def normalize_typing_mode(mode: str | None) -> str:
+    m = (mode or "").strip().lower()
+    return m if m in TYPING_MODES else DEFAULT_TYPING_MODE
+
+
+def typing_delay_ms(text: str, rng: random.Random | None = None, lo: int = 700, hi: int = 8000,
+                    mode: str = "natural") -> int:
+    """'typing...' time shown before a message is sent.
+
+    off: 0 (instant). fast: 0.6-1.5 s whatever the length. natural: a short think + ~35-60 ms per character,
+    randomized and bounded to ``lo``..``hi`` (the original behaviour)."""
     r = rng or random
+    mode = normalize_typing_mode(mode)
+    if mode == "off":
+        return 0
+    if mode == "fast":
+        return int(r.uniform(600, 1500))
     ms = r.uniform(400, 1100) + len(text or "") * r.uniform(35, 60)
     return int(max(lo, min(hi, ms)))
 
@@ -476,12 +501,16 @@ def send_flow(engine: WaEngine, account_id: int | str, phone: str, text: str, *,
               rng: random.Random | None = None, check_first: bool = True, connect_grace_s: float = 0.0,
               cancel: threading.Event | None = None, on_step: Callable[[str], None] | None = None,
               max_typing_ms: int = 8000, send_timeout: float = 75.0,
-              sleep: Callable[[float], None] = time.sleep) -> SendResult:
+              sleep: Callable[[float], None] = time.sleep, typing_mode: str = DEFAULT_TYPING_MODE) -> SendResult:
     """The whole outbound flow for one message: connected? -> on WhatsApp? -> type -> send -> ack.
 
     Never raises for expected failures; returns SendResult with a machine ``error`` code.
     """
     res = SendResult(False)
+    t_start = time.monotonic()
+
+    def ms_since(t: float) -> int:
+        return int((time.monotonic() - t) * 1000)
 
     def step(name: str) -> None:
         res.steps.append(name)
@@ -515,6 +544,7 @@ def send_flow(engine: WaEngine, account_id: int | str, phone: str, text: str, *,
             return res
         if check_first:
             step("check")
+            t_check = time.monotonic()
             try:
                 found = engine.check(account_id, [phone])
                 if found and not found[0].get("exists"):
@@ -528,13 +558,21 @@ def send_flow(engine: WaEngine, account_id: int | str, phone: str, text: str, *,
                     res.error = "not_connected"
                     return res
                 log.info("number check failed (%s); sending anyway", e.code)   # a failed check must not block sends
+            finally:
+                res.timings["check_ms"] = ms_since(t_check)
         if cancelled():
             res.error = "cancelled"
             return res
         step("typing")
-        typing = min(max_typing_ms, typing_delay_ms(text, rng))
+        typing = min(max_typing_ms, typing_delay_ms(text, rng, mode=typing_mode))
         step("sending")
-        ans = engine.send(account_id, phone, text, typing_ms=typing, timeout=send_timeout + typing / 1000.0)
+        t_send = time.monotonic()
+        try:
+            ans = engine.send(account_id, phone, text, typing_ms=typing, timeout=send_timeout + typing / 1000.0)
+        finally:
+            total_send = ms_since(t_send)
+            res.timings["typing_ms"] = typing
+            res.timings["send_ms"] = max(0, total_send - typing)     # network + server ack, without the typing pause
         res.message_id = str(ans.get("messageId") or "")
         res.ack = str(ans.get("ack") or "")
         if ans.get("ok"):
@@ -549,6 +587,8 @@ def send_flow(engine: WaEngine, account_id: int | str, phone: str, text: str, *,
         res.error = e.code if e.code in ERROR_TEXT else ("not_connected" if e.code == "not_connected" else "send_failed")
         if e.code == "bad_number":
             res.error = "bad_number"
+    finally:
+        res.timings["total_ms"] = ms_since(t_start)
     return res
 
 
