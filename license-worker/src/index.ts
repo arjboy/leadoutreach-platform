@@ -1,0 +1,51 @@
+import { handleAdmin } from "./admin";
+import { handlePublic } from "./public";
+import { cleanup } from "./ratelimit";
+import type { Env } from "./types";
+
+const CSP =
+  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; " +
+  "base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+function secure(res: Response): Response {
+  const r = new Response(res.body, res);
+  r.headers.set("content-security-policy", CSP);
+  r.headers.set("x-content-type-options", "nosniff");
+  r.headers.set("x-frame-options", "DENY");
+  r.headers.set("referrer-policy", "no-referrer");
+  r.headers.set("cache-control", "no-cache");
+  return r;
+}
+
+export default {
+  async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const url = new URL(req.url);
+    const p = url.pathname;
+
+    if (p.startsWith("/v1/")) {
+      if (Math.random() < 0.01) ctx.waitUntil(cleanup(env).catch(() => {}));
+      const res = await handlePublic(req, env, p);
+      // No CORS headers on purpose: the desktop client is not a browser.
+      return res;
+    }
+    if (p.startsWith("/admin/api/") || p === "/admin/api") return handleAdmin(req, env, url);
+
+    if (p === "/admin" || p.startsWith("/admin/")) {
+      if (req.method !== "GET" && req.method !== "HEAD") return new Response("Method Not Allowed", { status: 405 });
+      let rel = p.slice("/admin".length) || "/";
+      if (rel === "/") rel = "/index.html";
+      const assetUrl = new URL(rel, url.origin);
+      const res = await env.ASSETS.fetch(new Request(assetUrl, { method: req.method }));
+      return secure(res);
+    }
+    if (p === "/" || p === "/healthz") {
+      return new Response(JSON.stringify({ ok: true, service: "leadgen-license" }), {
+        headers: { "content-type": "application/json", "cache-control": "no-store" },
+      });
+    }
+    return new Response(JSON.stringify({ error: { code: "not_found", message: "Not found" } }), {
+      status: 404,
+      headers: { "content-type": "application/json", "cache-control": "no-store" },
+    });
+  },
+} satisfies ExportedHandler<Env>;

@@ -1,0 +1,557 @@
+import { deliverKey, providerConfigured, renderKeyEmail } from "./email";
+import { generateKey, hashKey, normalizeKey, shortHash } from "./keys";
+import { hit, peek } from "./ratelimit";
+import { deviceList, heavyUsers, materializeExpiry, overview, series } from "./stats";
+import type { Env, LicenseRow } from "./types";
+import { VERSION_RE, json, log, newId, nowSec, timingSafeEqualStr } from "./util";
+
+const PLANS = ["week", "year", "lifetime"];
+const EMAIL_RE = /^[^\s@<>"]{1,64}@[^\s@<>"]{1,190}\.[^\s@<>"]{2,24}$/;
+
+class HttpError extends Error {
+  constructor(
+    public status: number,
+    public code: string,
+    message?: string,
+    public headers: Record<string, string> = {},
+  ) {
+    super(message ?? code);
+  }
+}
+const bad = (msg: string) => new HttpError(400, "bad_request", msg);
+const num = (v: string | undefined, d: number) => {
+  const n = parseInt(v ?? "", 10);
+  return Number.isFinite(n) && n > 0 ? n : d;
+};
+
+interface AC {
+  env: Env;
+  req: Request;
+  url: URL;
+  now: number;
+  ipHash: string;
+}
+
+// -------------------------------------------------------------------- helpers
+
+async function body(req: Request): Promise<Record<string, any>> {
+  const text = await req.text();
+  if (text.length > 64 * 1024) throw bad("Body too large");
+  if (!text.trim()) return {};
+  try {
+    const v = JSON.parse(text);
+    if (!v || typeof v !== "object" || Array.isArray(v)) throw 0;
+    return v;
+  } catch {
+    throw bad("Body must be a JSON object");
+  }
+}
+
+async function audit(c: AC, action: string, target: string | null, detail: unknown = null) {
+  await c.env.DB.prepare(
+    "INSERT INTO admin_audit (ts, actor, action, target, detail_json, ip_hash) VALUES (?1,'admin',?2,?3,?4,?5)",
+  )
+    .bind(c.now, action, target, detail === null ? null : JSON.stringify(detail), c.ipHash)
+    .run();
+}
+
+function optStr(v: any, max: number, field: string): string | null {
+  if (v === undefined || v === null || v === "") return null;
+  if (typeof v !== "string" || v.length > max) throw bad(`${field} must be a string up to ${max} characters`);
+  return v.trim() || null;
+}
+function optEmail(v: any, field = "customer_email"): string | null {
+  const s = optStr(v, 254, field);
+  if (s && !EMAIL_RE.test(s)) throw bad(`${field} is not a valid e-mail address`);
+  return s;
+}
+function optUrl(v: any, field: string): string | null {
+  const s = optStr(v, 500, field);
+  if (s && !/^https?:\/\/[^\s]+$/i.test(s)) throw bad(`${field} must be an http(s) URL`);
+  return s;
+}
+function optVersion(v: any, field: string): string | null {
+  const s = optStr(v, 32, field);
+  if (s && !VERSION_RE.test(s)) throw bad(`${field} must be a dotted version like 1.2.3`);
+  return s;
+}
+function optEpoch(v: any, field: string): number | null {
+  if (v === undefined || v === null || v === "") return null;
+  if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > 4102444800) throw bad(`${field} must be epoch seconds`);
+  return v;
+}
+
+/** Public fields of a license row; never the key hash or the full machine hash. */
+function publicLicense(l: LicenseRow) {
+  let usage: unknown = null;
+  try {
+    usage = l.usage_json ? JSON.parse(l.usage_json) : null;
+  } catch {}
+  const { key_hash, machine_hash, machine_parts_json, usage_json, ...rest } = l;
+  return {
+    ...rest,
+    machine_short: machine_hash ? machine_hash.slice(0, 10) : null,
+    usage,
+  };
+}
+
+async function getLicense(env: Env, id: string): Promise<LicenseRow> {
+  if (!/^lic_[0-9a-f]{12}$/.test(id)) throw new HttpError(404, "not_found", "License not found");
+  await materializeExpiry(env, nowSec());
+  const l = await env.DB.prepare("SELECT * FROM licenses WHERE id = ?1").bind(id).first<LicenseRow>();
+  if (!l) throw new HttpError(404, "not_found", "License not found");
+  return l;
+}
+
+const like = (s: string) => "%" + s.replace(/[\\%_]/g, (m) => "\\" + m) + "%";
+
+// ------------------------------------------------------------------- handlers
+
+async function generate(c: AC) {
+  const b = await body(c.req);
+  const plan = b.plan;
+  if (!PLANS.includes(plan)) throw bad("plan must be week, year or lifetime");
+  const recipients: (string | null)[] = [];
+  if (Array.isArray(b.emails) && b.emails.length) {
+    if (b.emails.length > 200) throw bad("At most 200 recipients per request");
+    for (const e of b.emails) recipients.push(optEmail(e, "emails[]"));
+  }
+  const count = recipients.length ? recipients.length : Number(b.count ?? 1);
+  if (!Number.isInteger(count) || count < 1 || count > 500) throw bad("count must be 1-500");
+  const redeemBy = optEpoch(b.redeem_by, "redeem_by");
+  if (redeemBy !== null && redeemBy <= c.now) throw bad("redeem_by must be in the future");
+  const customerName = optStr(b.customer_name, 120, "customer_name");
+  const customerEmail = optEmail(b.customer_email);
+  const note = optStr(b.note, 500, "note");
+  const wantEmail = b.email === true;
+  const batchId = newId("batch");
+
+  const rows: { id: string; key: string; hash: string; to: string | null }[] = [];
+  for (let i = 0; i < count; i++) {
+    const key = await generateKey();
+    rows.push({
+      id: newId("lic"),
+      key,
+      hash: await hashKey(key, c.env.KEY_HMAC_SECRET),
+      to: recipients.length ? recipients[i] : customerEmail,
+    });
+  }
+  const ins = rows.map((r) =>
+    c.env.DB.prepare(
+      `INSERT INTO licenses (id, key_hash, key_hint, plan, status, redeem_by, created_at, customer_name, customer_email, notes, batch_id)
+       VALUES (?1,?2,?3,?4,'unused',?5,?6,?7,?8,?9,?10)`,
+    ).bind(r.id, r.hash, r.key.slice(-4), plan, redeemBy, c.now, customerName, r.to, note, batchId),
+  );
+  for (let i = 0; i < ins.length; i += 50) await c.env.DB.batch(ins.slice(i, i + 50));
+  await audit(c, "generate_keys", batchId, { count, plan, redeem_by: redeemBy, emailed: wantEmail });
+
+  const keys = [];
+  for (const r of rows) {
+    const item: Record<string, unknown> = {
+      id: r.id,
+      key: r.key,
+      plan,
+      redeem_by: redeemBy,
+      customer_email: r.to,
+    };
+    if (wantEmail) {
+      item.email = await deliverKey(
+        c.env,
+        { id: r.id, plan, redeem_by: redeemBy, customer_name: customerName, customer_email: r.to },
+        r.key,
+        r.to,
+      );
+    }
+    keys.push(item);
+  }
+  return json({ batch_id: batchId, count, keys, email_mode: providerConfigured(c.env) ? "resend" : "template" }, 201);
+}
+
+async function listLicenses(c: AC) {
+  await materializeExpiry(c.env, c.now);
+  const p = c.url.searchParams;
+  const where: string[] = [];
+  const args: unknown[] = [];
+  const status = p.get("status");
+  if (status) {
+    if (!["unused", "active", "revoked", "expired"].includes(status)) throw bad("bad status");
+    where.push("status = ?");
+    args.push(status);
+  }
+  const plan = p.get("plan");
+  if (plan) {
+    if (!PLANS.includes(plan)) throw bad("bad plan");
+    where.push("plan = ?");
+    args.push(plan);
+  }
+  const batch = p.get("batch");
+  if (batch) {
+    where.push("batch_id = ?");
+    args.push(batch.slice(0, 40));
+  }
+  const q = (p.get("q") || "").trim().slice(0, 100);
+  if (q) {
+    where.push(
+      "(id LIKE ? ESCAPE '\\' OR key_hint LIKE ? ESCAPE '\\' OR customer_name LIKE ? ESCAPE '\\' OR customer_email LIKE ? ESCAPE '\\' OR notes LIKE ? ESCAPE '\\' OR batch_id LIKE ? ESCAPE '\\')",
+    );
+    for (let i = 0; i < 6; i++) args.push(like(q));
+  }
+  const w = where.length ? "WHERE " + where.join(" AND ") : "";
+  const limit = Math.min(200, Math.max(1, parseInt(p.get("limit") || "50", 10) || 50));
+  const offset = Math.max(0, parseInt(p.get("offset") || "0", 10) || 0);
+  const sorts: Record<string, string> = {
+    created: "created_at DESC",
+    seen: "last_seen_at DESC NULLS LAST",
+    expires: "expires_at ASC NULLS LAST",
+  };
+  const order = sorts[p.get("sort") || "created"] ?? sorts.created;
+  const [rows, cnt] = await c.env.DB.batch([
+    c.env.DB.prepare(`SELECT * FROM licenses ${w} ORDER BY ${order}, id LIMIT ${limit} OFFSET ${offset}`).bind(...args),
+    c.env.DB.prepare(`SELECT COUNT(*) AS n FROM licenses ${w}`).bind(...args),
+  ]);
+  return json({
+    total: (cnt.results as any[])[0].n,
+    licenses: (rows.results as unknown as LicenseRow[]).map(publicLicense),
+  });
+}
+
+async function licenseDetail(c: AC, id: string) {
+  const lic = await getLicense(c.env, id);
+  const since = new Date((c.now - 60 * 86400) * 1000).toISOString().slice(0, 10);
+  const [devices, daily, reports, log_, emails] = await c.env.DB.batch([
+    c.env.DB.prepare(
+      "SELECT id, first_seen, last_seen, country, app_version, os, released_at, substr(machine_hash,1,10) AS machine_short FROM devices WHERE license_id = ?1 ORDER BY id DESC LIMIT 10",
+    ).bind(id),
+    c.env.DB.prepare(
+      "SELECT day, heartbeats, launches, leads_added, messages_sent, messages_failed, leads_total FROM usage_daily WHERE license_id = ?1 AND day >= ?2 ORDER BY day",
+    ).bind(id, since),
+    c.env.DB.prepare(
+      "SELECT ts, launches_since_last, active_days_30, leads_total, leads_added_since_last, messages_sent_since_last, messages_failed_since_last, projects_count, whatsapp_accounts, email_accounts, os, app_version FROM usage_reports WHERE license_id = ?1 ORDER BY ts DESC LIMIT 30",
+    ).bind(id),
+    c.env.DB.prepare(
+      "SELECT ts, event, country, app_version, result, substr(machine_hash,1,10) AS machine_short FROM activation_log WHERE license_id = ?1 ORDER BY id DESC LIMIT 50",
+    ).bind(id),
+    c.env.DB.prepare("SELECT ts, to_email, mode, status, error FROM email_log WHERE license_id = ?1 ORDER BY id DESC LIMIT 10").bind(id),
+  ]);
+  const devs = devices.results as any[];
+  return json({
+    license: publicLicense(lic),
+    device: devs.find((d) => d.released_at === null) ?? null,
+    devices: devs,
+    usage_daily: daily.results,
+    usage_reports: reports.results,
+    activation_log: log_.results,
+    emails: emails.results,
+  });
+}
+
+async function patchLicense(c: AC, id: string) {
+  await getLicense(c.env, id);
+  const b = await body(c.req);
+  const sets: string[] = [];
+  const args: unknown[] = [];
+  if ("customer_name" in b) (sets.push("customer_name = ?"), args.push(optStr(b.customer_name, 120, "customer_name")));
+  if ("customer_email" in b) (sets.push("customer_email = ?"), args.push(optEmail(b.customer_email)));
+  if ("notes" in b) (sets.push("notes = ?"), args.push(optStr(b.notes, 500, "notes")));
+  if (!sets.length) throw bad("Nothing to update");
+  await c.env.DB.prepare(`UPDATE licenses SET ${sets.join(", ")} WHERE id = ?`).bind(...args, id).run();
+  await audit(c, "edit_license", id, { fields: Object.keys(b) });
+  return json({ ok: true });
+}
+
+async function revoke(c: AC, id: string) {
+  const l = await getLicense(c.env, id);
+  await c.env.DB.prepare("UPDATE licenses SET status = 'revoked' WHERE id = ?1").bind(id).run();
+  await audit(c, "revoke", id, { was: l.status });
+  return json({ ok: true, status: "revoked" });
+}
+
+async function unrevoke(c: AC, id: string) {
+  const l = await getLicense(c.env, id);
+  if (l.status !== "revoked") throw new HttpError(409, "conflict", "License is not revoked");
+  let status = l.machine_hash ? "active" : "unused";
+  if (status === "active" && l.expires_at !== null && l.expires_at <= c.now) status = "expired";
+  if (status === "unused" && l.activated_at === null && l.redeem_by !== null && l.redeem_by <= c.now) status = "expired";
+  await c.env.DB.prepare("UPDATE licenses SET status = ?2 WHERE id = ?1").bind(id, status).run();
+  await audit(c, "unrevoke", id, { now: status });
+  return json({ ok: true, status });
+}
+
+async function resetDevice(c: AC, id: string) {
+  const l = await getLicense(c.env, id);
+  if (l.status === "revoked") throw new HttpError(409, "conflict", "Unrevoke the license first");
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      // term clock is kept: activated_at / expires_at stay as they are
+      "UPDATE licenses SET machine_hash = NULL, machine_parts_json = NULL, status = CASE WHEN status = 'active' THEN 'unused' ELSE status END WHERE id = ?1",
+    ).bind(id),
+    c.env.DB.prepare("UPDATE devices SET released_at = ?2 WHERE license_id = ?1 AND released_at IS NULL").bind(id, c.now),
+  ]);
+  await audit(c, "reset_device", id, { was_status: l.status, machine: l.machine_hash ? l.machine_hash.slice(0, 10) : null });
+  return json({ ok: true });
+}
+
+async function extend(c: AC, id: string) {
+  const l = await getLicense(c.env, id);
+  const b = await body(c.req);
+  const days = Number(b.days);
+  if (!Number.isInteger(days) || days < 1 || days > 3650) throw bad("days must be 1-3650");
+  if (l.status === "revoked") throw new HttpError(409, "conflict", "Unrevoke the license first");
+  if (l.plan === "lifetime") throw new HttpError(409, "conflict", "A lifetime license never expires");
+  const add = days * 86400;
+  if (l.activated_at === null) {
+    // never redeemed: there is no term yet, so push the redeem-by date instead
+    if (l.redeem_by === null) throw new HttpError(409, "conflict", "Key is not activated and has no redeem-by date");
+    const rb = Math.max(l.redeem_by, c.now) + add;
+    await c.env.DB.prepare("UPDATE licenses SET redeem_by = ?2, status = 'unused' WHERE id = ?1").bind(id, rb).run();
+    await audit(c, "extend", id, { days, redeem_by: rb });
+    return json({ ok: true, redeem_by: rb, status: "unused" });
+  }
+  const exp = Math.max(l.expires_at ?? c.now, c.now) + add;
+  const status = l.machine_hash ? "active" : "unused";
+  await c.env.DB.prepare("UPDATE licenses SET expires_at = ?2, status = ?3 WHERE id = ?1").bind(id, exp, status).run();
+  await audit(c, "extend", id, { days, expires_at: exp });
+  return json({ ok: true, expires_at: exp, status });
+}
+
+async function emailKey(c: AC, id: string) {
+  const l = await getLicense(c.env, id);
+  const b = await body(c.req);
+  // Raw keys are never stored, so the caller supplies the key; it must match this license.
+  const key = await normalizeKey(b.key);
+  if (!key) throw bad("A valid key is required (raw keys are not stored)");
+  const h = await hashKey(key, c.env.KEY_HMAC_SECRET);
+  if (!(await timingSafeEqualStr(h, l.key_hash))) throw bad("That key does not belong to this license");
+  if (l.emailed_at && b.confirm !== true) {
+    throw new HttpError(409, "already_emailed", "This key was already e-mailed. Send confirm=true to send it again.");
+  }
+  const to = optEmail(b.to) ?? l.customer_email;
+  if (providerConfigured(c.env) && !to) throw bad("No recipient e-mail address");
+  const outcome = await deliverKey(c.env, l, key, to);
+  await audit(c, "email_key", id, { mode: outcome.mode, status: outcome.status });
+  return json({ ok: outcome.status !== "failed", email: outcome });
+}
+
+async function markEmailed(c: AC, id: string) {
+  await getLicense(c.env, id);
+  const b = await body(c.req);
+  const to = optEmail(b.to);
+  await c.env.DB.prepare("UPDATE licenses SET emailed_at = ?2, emailed_to = ?3 WHERE id = ?1").bind(id, c.now, to).run();
+  await audit(c, "mark_emailed", id, null);
+  return json({ ok: true });
+}
+
+// --- announcements / releases
+
+function parseAnnouncement(b: Record<string, any>, now: number) {
+  const title = optStr(b.title, 120, "title");
+  const text = optStr(b.body, 2000, "body");
+  if (!title || !text) throw bad("title and body are required");
+  const level = b.level ?? "info";
+  if (!["info", "warning", "critical"].includes(level)) throw bad("level must be info, warning or critical");
+  const startsAt = optEpoch(b.starts_at, "starts_at") ?? now;
+  const expiresAt = optEpoch(b.expires_at, "expires_at");
+  if (expiresAt !== null && expiresAt <= startsAt) throw bad("expires_at must be after starts_at");
+  const plan = b.plan ?? null;
+  if (plan !== null && plan !== "" && !PLANS.includes(plan)) throw bad("plan must be week, year, lifetime or empty");
+  return {
+    title,
+    body: text,
+    level,
+    url: optUrl(b.url, "url"),
+    starts_at: startsAt,
+    expires_at: expiresAt,
+    min_version: optVersion(b.min_version, "min_version"),
+    max_version: optVersion(b.max_version, "max_version"),
+    plan: plan || null,
+    enabled: b.enabled === false ? 0 : 1,
+  };
+}
+
+async function announcements(c: AC, id: string | null) {
+  const m = c.req.method;
+  if (!id && m === "GET") {
+    const r = await c.env.DB.prepare("SELECT * FROM announcements ORDER BY created_at DESC LIMIT 200").all();
+    return json({ announcements: r.results, now: c.now });
+  }
+  if (!id && m === "POST") {
+    const a = parseAnnouncement(await body(c.req), c.now);
+    const aid = newId("a");
+    await c.env.DB.prepare(
+      `INSERT INTO announcements (id,title,body,level,url,starts_at,expires_at,min_version,max_version,plan,enabled,created_at,updated_at)
+       VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?12)`,
+    )
+      .bind(aid, a.title, a.body, a.level, a.url, a.starts_at, a.expires_at, a.min_version, a.max_version, a.plan, a.enabled, c.now)
+      .run();
+    await audit(c, "announcement_create", aid, { title: a.title, level: a.level });
+    return json({ id: aid }, 201);
+  }
+  if (id && !/^a_[0-9a-f]{12}$/.test(id)) throw new HttpError(404, "not_found");
+  const exists = id ? await c.env.DB.prepare("SELECT id FROM announcements WHERE id = ?1").bind(id).first() : null;
+  if (id && !exists) throw new HttpError(404, "not_found", "Announcement not found");
+  if (id && m === "PUT") {
+    const a = parseAnnouncement(await body(c.req), c.now);
+    await c.env.DB.prepare(
+      `UPDATE announcements SET title=?2, body=?3, level=?4, url=?5, starts_at=?6, expires_at=?7, min_version=?8,
+         max_version=?9, plan=?10, enabled=?11, updated_at=?12 WHERE id=?1`,
+    )
+      .bind(id, a.title, a.body, a.level, a.url, a.starts_at, a.expires_at, a.min_version, a.max_version, a.plan, a.enabled, c.now)
+      .run();
+    await audit(c, "announcement_update", id, { title: a.title });
+    return json({ ok: true });
+  }
+  if (id && m === "DELETE") {
+    await c.env.DB.prepare("DELETE FROM announcements WHERE id = ?1").bind(id).run();
+    await audit(c, "announcement_delete", id);
+    return json({ ok: true });
+  }
+  throw new HttpError(405, "method_not_allowed");
+}
+
+async function releases(c: AC) {
+  if (c.req.method === "GET") {
+    const r = await c.env.DB.prepare("SELECT * FROM releases ORDER BY id DESC LIMIT 20").all();
+    return json({ current: (r.results as any[])[0] ?? null, history: r.results });
+  }
+  if (c.req.method === "PUT" || c.req.method === "POST") {
+    const b = await body(c.req);
+    const latest = optVersion(b.latest_version, "latest_version");
+    if (!latest) throw bad("latest_version is required");
+    const minSup = optVersion(b.min_supported, "min_supported");
+    const url = optUrl(b.download_url, "download_url");
+    const notes = optStr(b.notes, 4000, "notes");
+    await c.env.DB.prepare(
+      "INSERT INTO releases (latest_version, min_supported, download_url, notes, mandatory, created_at) VALUES (?1,?2,?3,?4,?5,?6)",
+    )
+      .bind(latest, minSup, url, notes, b.mandatory === true ? 1 : 0, c.now)
+      .run();
+    await audit(c, "release_update", latest, { min_supported: minSup, mandatory: b.mandatory === true });
+    return json({ ok: true }, 201);
+  }
+  throw new HttpError(405, "method_not_allowed");
+}
+
+async function auditLog(c: AC) {
+  const limit = Math.min(200, Math.max(1, parseInt(c.url.searchParams.get("limit") || "100", 10) || 100));
+  const offset = Math.max(0, parseInt(c.url.searchParams.get("offset") || "0", 10) || 0);
+  const r = await c.env.DB.prepare(
+    `SELECT id, ts, actor, action, target, detail_json, ip_hash FROM admin_audit ORDER BY id DESC LIMIT ${limit} OFFSET ${offset}`,
+  ).all();
+  return json({ entries: r.results });
+}
+
+// --------------------------------------------------------------------- router
+
+async function route(c: AC, path: string): Promise<Response> {
+  const m = c.req.method;
+  const seg = path.split("/").filter(Boolean); // after /admin/api
+  const s0 = seg[0];
+  const q = c.url.searchParams;
+
+  if (s0 === "config" && m === "GET") {
+    return json({
+      email_mode: providerConfigured(c.env) ? "resend" : "template",
+      support_email: c.env.SUPPORT_EMAIL || null,
+      download_url: c.env.DOWNLOAD_URL || null,
+      publisher: c.env.PUBLISHER_NAME || "Arth",
+      product: c.env.PRODUCT_NAME || "LeadGen",
+      offline_grace_days: num(c.env.OFFLINE_GRACE_DAYS, 7),
+      server_time: c.now,
+    });
+  }
+  if (s0 === "stats") {
+    if (m !== "GET") throw new HttpError(405, "method_not_allowed");
+    const sub = seg[1];
+    if (sub === "overview") return json(await overview(c.env, c.now));
+    if (sub === "series") return json(await series(c.env, c.now, parseInt(q.get("days") || "30", 10) || 30));
+    if (sub === "heavy-users") return json(await heavyUsers(c.env, c.now));
+    if (sub === "versions" || sub === "countries" || sub === "usage") {
+      const o = await overview(c.env, c.now);
+      return json({ versions: o.versions, countries: o.countries, usage: o.usage }[sub]);
+    }
+  }
+  if (s0 === "devices" && m === "GET") {
+    const limit = Math.min(200, Math.max(1, parseInt(q.get("limit") || "50", 10) || 50));
+    const offset = Math.max(0, parseInt(q.get("offset") || "0", 10) || 0);
+    return json(await deviceList(c.env, c.now, q.get("active") || "all", limit, offset));
+  }
+  if (s0 === "licenses") {
+    if (seg.length === 1) {
+      if (m === "GET") return listLicenses(c);
+    }
+    if (seg.length === 2 && seg[1] === "generate" && m === "POST") return generate(c);
+    if (seg.length === 2) {
+      if (m === "GET") return licenseDetail(c, seg[1]);
+      if (m === "PATCH") return patchLicense(c, seg[1]);
+    }
+    if (seg.length === 3 && m === "POST") {
+      const id = seg[1];
+      switch (seg[2]) {
+        case "revoke":
+          return revoke(c, id);
+        case "unrevoke":
+          return unrevoke(c, id);
+        case "reset-device":
+          return resetDevice(c, id);
+        case "extend":
+          return extend(c, id);
+        case "email":
+          return emailKey(c, id);
+        case "mark-emailed":
+          return markEmailed(c, id);
+      }
+    }
+  }
+  if (s0 === "email-template" && m === "POST") {
+    // Render-only helper for the dashboard's "generated keys" dialog (no key is stored or logged).
+    const b = await body(c.req);
+    const key = await normalizeKey(b.key);
+    if (!key || !PLANS.includes(b.plan)) throw bad("key and plan are required");
+    return json({ email: renderKeyEmail(c.env, { key, plan: b.plan, redeem_by: optEpoch(b.redeem_by, "redeem_by"), customer_name: optStr(b.customer_name, 120, "customer_name") }) });
+  }
+  if (s0 === "announcements") {
+    return announcements(c, seg[1] ?? null);
+  }
+  if (s0 === "releases") return releases(c);
+  if (s0 === "audit" && m === "GET") return auditLog(c);
+  if (s0 === "email-log" && m === "GET") {
+    const r = await c.env.DB.prepare("SELECT * FROM email_log ORDER BY id DESC LIMIT 100").all();
+    return json({ entries: r.results });
+  }
+  throw new HttpError(404, "not_found", "No such endpoint");
+}
+
+export async function handleAdmin(req: Request, env: Env, url: URL): Promise<Response> {
+  const now = nowSec();
+  try {
+    const origin = req.headers.get("origin");
+    if (origin && origin !== url.origin) throw new HttpError(403, "forbidden", "Cross-origin requests are not allowed");
+    const ipHash = await shortHash(req.headers.get("cf-connecting-ip") || "unknown", env.KEY_HMAC_SECRET, "ip");
+    const c: AC = { env, req, url, now, ipHash };
+
+    const wait = await hit(env, "admin:" + ipHash, 60, num(env.ADMIN_RATE_PER_MIN, 120));
+    if (wait) throw new HttpError(429, "rate_limited", "Too many requests", { "retry-after": String(wait) });
+    if ((await peek(env, "adminfail:" + ipHash, 900)) >= 10) {
+      throw new HttpError(429, "rate_limited", "Too many failed attempts", { "retry-after": "900" });
+    }
+    const auth = req.headers.get("authorization") || "";
+    const presented = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+    const configured = env.ADMIN_TOKEN && env.ADMIN_TOKEN.length >= 16;
+    const ok = (await timingSafeEqualStr(presented, configured ? env.ADMIN_TOKEN : "\u0000disabled")) && !!configured && !!presented;
+    if (!ok) {
+      await hit(env, "adminfail:" + ipHash, 900, 1_000_000);
+      await c.env.DB.prepare("INSERT INTO admin_audit (ts, actor, action, target, detail_json, ip_hash) VALUES (?1,'anonymous','auth_failed',NULL,NULL,?2)")
+        .bind(now, ipHash)
+        .run();
+      throw new HttpError(401, "unauthorized", "Invalid or missing admin token", { "www-authenticate": "Bearer" });
+    }
+    const path = url.pathname.replace(/^\/admin\/api/, "");
+    return await route(c, path);
+  } catch (e) {
+    if (e instanceof HttpError) {
+      return json({ error: { code: e.code, message: e.message } }, e.status, e.headers);
+    }
+    log("error", "admin unhandled", { path: url.pathname, err: String((e as Error)?.message ?? e) });
+    return json({ error: { code: "server_error", message: "Unexpected server error" } }, 500);
+  }
+}

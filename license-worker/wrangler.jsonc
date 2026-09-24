@@ -1,0 +1,33 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "leadgen-license",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-01-15",
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  "assets": {
+    "directory": "./admin",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "leadgen-license",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "PUBLISHER_NAME": "Arth",
+    "PRODUCT_NAME": "LeadGen",
+    "SUPPORT_EMAIL": "",
+    "DOWNLOAD_URL": "",
+    "FROM_EMAIL": "",
+    "OFFLINE_GRACE_DAYS": "7",
+    "RATE_IP_PER_MIN": "30",
+    "RATE_KEY_PER_MIN": "10",
+    "FAIL_LOCK_PER_HOUR": "20",
+    "ADMIN_RATE_PER_MIN": "120"
+  }
+}
