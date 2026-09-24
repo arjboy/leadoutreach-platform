@@ -359,7 +359,7 @@ class DashboardPage(Page):
         self.funnel.set_data(rows)
         contacted = sum(v for k, v in d["by_pipeline"].items() if k != "New")
         self.pipe_foot.setText(f"{contacted:,} of {d['total']:,} leads contacted so far" if contacted else
-                               "No one contacted yet. Outreach arrives in a later update.")
+                               "No one contacted yet. Add leads to the outreach queue to get started.")
         self.cities.set_data(d["top_cities"])
         while self.feed_box.count():
             it = self.feed_box.takeAt(0)

@@ -159,6 +159,8 @@ class OutreachController(QObject):
     def can_start(self, channel: str) -> tuple[bool, str]:
         if self.repo.queue_counts(channel).get("pending", 0) == 0:
             return False, "There is nothing to send: the queue has no pending messages."
+        if self.runtime.has_send_override(channel):      # tests / custom senders manage their own connection
+            return True, ""
         if channel == "email" and not email_auth.list_accounts(self.repo):
             return False, "Connect an email account first (Settings > Email accounts)."
         if channel == "whatsapp":
@@ -356,6 +358,9 @@ class Runtime(QObject):
                 self._wa_sender = WhatsAppSender(sess, parent=self)
         return self._wa_sender
 
+    def has_send_override(self, channel: str) -> bool:
+        return channel in self._send_fns
+
     def send_fn(self, channel: str) -> Callable[..., Any]:
         """The channel's send_fn(item, lead) for the runner. Call on the GUI thread."""
         if channel in self._send_fns:
@@ -401,7 +406,7 @@ class Runtime(QObject):
 
     def start_watch(self) -> bool:
         """Re-run the saved searches of the active project on a worker. False if busy / nothing to run."""
-        if self._watch_worker is not None and self._watch_worker.isRunning():
+        if self._watch_running():
             return False
         pid = active_project(self.ctx)
         pairs = saved_searches(self.repo, pid)
@@ -440,12 +445,19 @@ class Runtime(QObject):
         self._watch_worker = self.ctx.run(job, pass_worker=True, on_result=done)
         return True
 
+    def _watch_running(self) -> bool:
+        try:
+            return self._watch_worker is not None and self._watch_worker.isRunning()
+        except RuntimeError:          # the QThread was deleted after finishing
+            self._watch_worker = None
+            return False
+
     # ---- teardown ----
     def shutdown(self) -> None:
         """Stop runner threads, then the WhatsApp session (page before profile). Idempotent."""
         self.timer.stop()
         self.controller.stop_all(5000)
-        if self._watch_worker is not None and self._watch_worker.isRunning():
+        if self._watch_running():
             self._watch_worker.cancel()
             for sc in list(self._watch_scrapers):
                 sc.cancel()
