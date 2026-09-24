@@ -133,6 +133,11 @@ class Repo:
                 return row["id"]
         return None
 
+    def place_url_exists(self, place_url: str) -> bool:
+        if not place_url:
+            return False
+        return self._one("SELECT 1 FROM leads WHERE place_url = ?", (place_url,)) is not None
+
     def upsert_lead(self, data: dict[str, Any]) -> tuple[int, bool]:
         d = self._prepare(data)
         with self.db.transaction() as c:
