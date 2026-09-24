@@ -1,0 +1,121 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Fake WhatsApp Web (test fixture)</title>
+<style>
+  body { font-family: sans-serif; margin: 0; }
+  #pane-side { width: 200px; float: left; }
+  #main { margin-left: 210px; }
+  .message-out { background: #d9fdd3; margin: 4px; padding: 4px; }
+  [data-animate-modal-popup] { position: fixed; top: 40%; left: 30%; background: #fff; border: 1px solid #999; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+/* Mimics the WhatsApp Web DOM structure the selectors in leadgen/services/whatsapp.py rely on.
+   Query params:
+     stage=qr|loading|chats|use_here|unsupported  (home screen; default qr)
+     login_after=<ms>   qr -> chats after a delay (simulates scanning the QR)
+     loading_ms=<ms>    show a <progress> loading screen first
+     listid=<id>        id of the chat list pane (default pane-side) - for selector injection tests
+     phone=<digits>&text=<msg>   "send" deep link: opens a chat with the compose box pre-filled
+       phone 000...  -> "Phone number shared via url is invalid" dialog
+       phone 111...  -> clicking send does nothing (never confirmed)
+       phone 222...  -> no send button: only Enter in the compose box sends
+       phone 333...  -> bubble stays on the clock icon (queued, never ticked)
+       phone 444...  -> text is NOT pre-filled (sender must type it)
+     prior=<n>          n older outgoing bubbles with the same text already in the chat
+*/
+var P = new URLSearchParams(location.search);
+var app = document.getElementById('app');
+var listId = P.get('listid') || 'pane-side';
+
+function el(html) { var d = document.createElement('div'); d.innerHTML = html; return d.firstElementChild; }
+function esc(s) { var d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+
+function showQR() {
+  app.innerHTML = '<div class="landing"><div>Scan to log in</div>' +
+    '<div data-ref="2@fakeqrtoken"><canvas aria-label="Scan this QR code to link a device!" width="64" height="64"></canvas></div></div>';
+}
+function showLoading() { app.innerHTML = '<div><progress value="30" max="100"></progress> Loading your chats</div>'; }
+function showChats(withMain) {
+  try { localStorage.setItem('last-wid-md', '"919999912345:7@c.us"'); } catch (e) {}
+  app.innerHTML = '<div id="side"><div id="' + listId + '" aria-label="Chat list"><div>Chat: use here stop</div></div></div>' +
+    (withMain ? '<div id="main"><div id="msgs"></div><footer></footer></div>' : '');
+}
+function bubble(text, icon) {
+  return el('<div class="message-out"><span class="selectable-text">' + esc(text) + '</span>' +
+            '<span class="meta">10:3' + Math.floor(Math.random() * 10) + '</span>' +
+            '<span data-icon="' + icon + '"></span></div>');
+}
+
+function openChat(phone, text) {
+  showChats(true);
+  if (phone.indexOf('000') === 0) {
+    document.body.appendChild(el('<div data-animate-modal-popup="true"><div>Phone number shared via url is invalid.</div>' +
+                                 '<div role="button">OK</div></div>'));
+    return;
+  }
+  var msgs = document.getElementById('msgs');
+  var prior = parseInt(P.get('prior') || '0', 10);
+  for (var i = 0; i < prior; i++) msgs.appendChild(bubble(text, 'msg-dblcheck'));
+  var footer = document.querySelector('footer');
+  var box = el('<div contenteditable="true" data-tab="10" aria-label="Type a message"></div>');
+  footer.appendChild(box);
+  if (phone.indexOf('444') !== 0) box.textContent = text;
+  if (phone.indexOf('222') !== 0) {
+    var btn = el('<button aria-label="Send"><span data-icon="send"></span></button>');
+    btn.addEventListener('click', function () { doSend(phone, box); });
+    footer.appendChild(btn);
+  }
+  box.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); doSend(phone, box); } });
+}
+
+function doSend(phone, box) {
+  window.__sendAttempts = (window.__sendAttempts || 0) + 1;
+  document.title = 'attempts:' + window.__sendAttempts;
+  if (phone.indexOf('111') === 0) return;
+  var t = box.innerText.trim();
+  if (!t) return;
+  box.textContent = '';
+  var b = bubble(t, 'msg-time');
+  document.getElementById('msgs').appendChild(b);
+  if (phone.indexOf('333') === 0) return;
+  setTimeout(function () { b.querySelector('[data-icon]').setAttribute('data-icon', 'msg-dblcheck'); }, 150);
+}
+
+function home() {
+  var stage = P.get('stage') || 'qr';
+  if (stage === 'qr') {
+    showQR();
+    var la = P.get('login_after');
+    if (la) setTimeout(function () { showChats(false); }, parseInt(la, 10));
+  } else if (stage === 'loading') {
+    showLoading();
+  } else if (stage === 'chats') {
+    showChats(false);
+  } else if (stage === 'use_here') {
+    showChats(false);
+    document.body.appendChild(el('<div role="dialog"><div>WhatsApp is open in another window. Click "Use here" to use WhatsApp in this window.</div>' +
+                                 '<div role="button">Close</div><div role="button" id="usehere">Use here</div></div>'));
+    document.getElementById('usehere').addEventListener('click', function () { document.title = 'use-here-clicked'; });
+  } else if (stage === 'unsupported') {
+    app.innerHTML = '<div>WhatsApp works with Google Chrome 85+. Update Google Chrome</div>';
+  }
+}
+
+function boot() {
+  if (P.get('phone') !== null) {
+    var ph = P.get('phone'), tx = P.get('text') || '';
+    setTimeout(function () { openChat(ph, tx); }, parseInt(P.get('open_ms') || '200', 10));
+    return;
+  }
+  var lm = P.get('loading_ms');
+  if (lm) { showLoading(); setTimeout(home, parseInt(lm, 10)); } else { home(); }
+}
+boot();
+</script>
+</body>
+</html>
