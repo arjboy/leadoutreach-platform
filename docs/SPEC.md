@@ -116,3 +116,28 @@ state that all data is stored locally and nothing is kept by us.
 8. Tests: crash-recovery ('sending' -> needs_review, no resend), contact-history window, rotation and per-account caps with fakes,
    auto-pause triggers, account registry/migration, log-out clears only that profile, privacy audit test (grep for outbound network
    calls in the codebase against an allow-list), pre-flight numbers.
+
+### Milestone O additions (owner request)
+9. MESSAGING STATUS PANEL (top of Outreach page, also a compact widget on Dashboard): live counters Sent / Failed / Queued /
+   Skipped / Needs review for Today, This week, All time; per channel (WhatsApp/Email), per account, per campaign, per project;
+   success rate; today vs daily cap per account; a small sent-per-day chart; the last 10 failures with plain-language reasons and a
+   "Retry"/"Review" action; current runner state line. Data comes from outreach_queue + activity (no new tracking).
+10. TASK SCHEDULER (cron-like, `leadgen/services/scheduler.py` extended; UI page/section "Schedules" under Outreach): create schedules
+   such as "send X messages at HH:MM on these weekdays" for a chosen channel + account(s) (or rotate) + project + campaign + template.
+   Friendly UI (time picker, weekday chips, one-off date/time, count X, delay window) PLUS an optional advanced cron-expression field
+   (5-field, validated, with a "next 5 runs" preview). Local time zone. Per schedule: enabled toggle, max messages per run, quiet-hours
+   respected, missed-run policy (run late within a grace window, or skip), "run now", run history (started, sent, failed, skipped,
+   reason). Each run does the same pre-flight safety checks and never-double-send rules as a manual run and pauses loudly on faults.
+   Honest limitation shown in UI: schedules only run while LeadGen is open (offer "Keep running in system tray" and optional "Start
+   with Windows" toggle, both opt-in).
+11. LEAD SOURCE MODES for a manual queue add and for schedules: (a) "Selected leads" (manual), (b) "Only fresh leads" — leads never
+   contacted (no sent/failed-after-send record, not currently queued, not opted out, has phone/email for the channel), in
+   the chosen project and filters (score/city/tag), ordered by score then newest, (c) "Random fresh leads" — random sample of N
+   from the fresh set (seedable for tests), (d) "From campaign/queue". Always excludes suppressed leads.
+12. ALREADY-OUTREACHED WARNING DIALOG when adding leads to the queue manually (and for any schedule preview): if any chosen lead was
+   already contacted (any channel, any project, any account, within history), show a styled dialog: "We've already reached out to N of
+   these M leads. Are you sure you want to proceed again?" with a table of those leads (checkbox, name, phone/email, channel,
+   last contacted date, account, campaign) — checkbox means "remove from this queue"; all pre-checked by default (safe default);
+   buttons: Select all, Clear all, per-row toggling, plus actions "Remove selected & continue", "Keep all & send again", "Cancel";
+   live count of how many will be added. Applies the contact-history window from item 2 as the definition of "already contacted"
+   but the dialog lists ALL prior contact regardless of the window, showing how long ago.
