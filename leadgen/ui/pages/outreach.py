@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QSize, QTimer
 from PySide6.QtWidgets import QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
 
 from .. import registry, runtime
@@ -50,6 +50,19 @@ def _risk_notice(ctx):
     return box
 
 
+class CurrentStack(QStackedWidget):
+    """A QStackedWidget is as tall as its tallest page. This one sizes itself from the visible page only, so a tall
+    Templates editor does not make the Queue (or the whole page) scroll."""
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        w = self.currentWidget()
+        return w.sizeHint() if w is not None else super().sizeHint()
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        w = self.currentWidget()
+        return w.minimumSizeHint() if w is not None else super().minimumSizeHint()
+
+
 class ChannelView(QWidget):
     def __init__(self, ctx, channel: str) -> None:
         super().__init__()
@@ -75,7 +88,7 @@ class ChannelView(QWidget):
         self.b_settings.clicked.connect(lambda: ctx.navigate("settings", section=channel))
         row.addWidget(self.b_settings)
         lay.addLayout(row)
-        self.stack = QStackedWidget()
+        self.stack = CurrentStack()
         self.queue = QueuePanel(ctx, channel)
         self.templates = TemplatesPanel(ctx, channel)
         self.stack.addWidget(self.queue)
@@ -96,6 +109,7 @@ class ChannelView(QWidget):
     def show_section(self, key: str) -> None:
         self.sections.set_value(key)
         self.stack.setCurrentIndex(0 if key == "queue" else 1)
+        self.stack.updateGeometry()
         self.ctx.set_setting(f"ui.outreach_section.{self.channel}", key)
 
     def _reconnect(self) -> None:
@@ -142,7 +156,7 @@ class OutreachPage(Page):
         self.switch = Segmented([("whatsapp", "WhatsApp"), ("email", "Email")],
                                 ctx.setting("ui.outreach_channel", "whatsapp") or "whatsapp")
         self.header_actions.addWidget(self.switch)
-        self.stack = QStackedWidget()
+        self.stack = CurrentStack()
         self.views: dict[str, ChannelView] = {}
         for ch in CHANNELS:
             v = ChannelView(ctx, ch)
@@ -179,6 +193,7 @@ class OutreachPage(Page):
     def show_channel(self, ch: str) -> None:
         self.switch.set_value(ch)
         self.stack.setCurrentWidget(self.views[ch])
+        self.stack.updateGeometry()
         self.ctx.set_setting("ui.outreach_channel", ch)
         self._update_badge()
 

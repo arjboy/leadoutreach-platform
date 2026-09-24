@@ -24,9 +24,9 @@ class _PreviewCard(QFrame):
         lay.addWidget(label(f"{item['name'] or 'Unnamed'}  ·  {to}", "small"))
         if channel == "email" and item.get("subject"):
             lay.addWidget(label(item["subject"], "h3", wrap=True))
-        body = (item.get("body") or "").strip()
-        if len(body) > 220:
-            body = body[:217].rstrip() + "…"
+        body = " ".join((item.get("body") or "").split())      # one compact paragraph
+        if len(body) > 170:
+            body = body[:167].rstrip() + "…"
         lay.addWidget(label(body, None, wrap=True))
 
 

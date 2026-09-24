@@ -159,31 +159,41 @@ class CardDelegate(QStyledItemDelegate):
         p.drawText(QRectF(x, card.y() + 10, w, 22), Qt.AlignmentFlag.AlignVCenter,
                    f["fm_strong"].elidedText(r["name"] or "Unnamed", Qt.TextElideMode.ElideRight, w))
         score = r["score"] or ""
+        narrow = w < 165            # 1100px window: five columns are tight, so the score pill moves to the footer
         pw = 0
         if score:
             from .badge import pill_width, role_for
             pw = pill_width(score)
-            paint_pill(p, right - pw, card.y() + 43, score, role_for("score", score))
         p.setFont(f["small"])
         p.setPen(theme.c("text_muted"))
         sub = " · ".join(v for v in (r["city"], r["niche"]) if v) or "No location"
-        sw = w - (pw + 8 if pw else 0)
+        sw = w - (pw + 8 if pw and not narrow else 0)
         p.drawText(QRectF(x, card.y() + 34, sw, 18), Qt.AlignmentFlag.AlignVCenter,
                    f["fm_small"].elidedText(sub, Qt.TextElideMode.ElideRight, int(sw)))
         # footer: last contacted (left) + channel icons (right)
         cy = card.bottom() - 18
+        if score and not narrow:
+            paint_pill(p, right - pw, card.y() + 43, score, role_for("score", score))
         p.setFont(f["cap"])
         p.setPen(theme.c("text_faint"))
         lc = r["last_contacted"]
-        p.drawText(QRectF(x, cy - 9, w - 50, 18), Qt.AlignmentFlag.AlignVCenter,
-                   f"Contacted {fmt.ago(lc)}" if lc else "Not contacted yet")
+        if narrow:
+            if score:
+                paint_pill(p, x, cy, score, role_for("score", score))
+        else:
+            p.drawText(QRectF(x, cy - 9, w - 50, 18), Qt.AlignmentFlag.AlignVCenter,
+                       f"Contacted {fmt.ago(lc)}" if lc else "Not contacted yet")
+        icon_list = [(bool(r["email"]), bool(r["em_sent"]), "mail"),
+                     (bool(r["phone_norm"]), bool(r["wa_sent"]), "message")]
+        icon_list = [t for t in icon_list if t[0]]
+        room = int(right - (x + (pw + 8 if narrow and pw else 0)))
+        while icon_list and 22 * len(icon_list) - 6 > room:      # drop icons (unsent first) rather than overlap
+            drop = next((i for i, t in enumerate(icon_list) if not t[1]), len(icon_list) - 1)
+            icon_list.pop(drop)
         ix = right - 16
-        for has, sent, icon in ((bool(r["email"]), bool(r["em_sent"]), "mail"),
-                                (bool(r["phone_norm"]), bool(r["wa_sent"]), "message")):
-            if has:
-                col = "success" if sent else "text_faint"
-                p.drawPixmap(int(ix), int(cy - 7), icons.pixmap(icon, col, 14))
-                ix -= 22
+        for _has, sent, icon in icon_list:
+            p.drawPixmap(int(ix), int(cy - 7), icons.pixmap(icon, "success" if sent else "text_faint", 14))
+            ix -= 22
         p.restore()
 
 

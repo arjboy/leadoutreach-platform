@@ -199,7 +199,7 @@ class TemplatesPanel(QWidget):
             cl.addWidget(b)
         ed.add(chips)
         self.body = QPlainTextEdit()
-        self.body.setMinimumHeight(150)
+        self.body.setMinimumHeight(110)
         self.body.setPlaceholderText("Write your message…")
         ed.add(self.body, 1)
         self.counter = label("", "small")

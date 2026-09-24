@@ -108,6 +108,11 @@ def test_page_registry_and_planned_placeholders(qapp, ctx):
 
     from leadgen.ui.main_window import MainWindow
 
+    # F2 registers the real Outreach/Campaigns pages; unregister them here to exercise the "Soon" placeholders
+    registry.load_extensions()          # import the F2 modules first so MainWindow does not re-register them
+    saved_pages = dict(registry._pages)
+    registry.unregister_page("outreach")
+    registry.unregister_page("campaigns")
     keys = [p.key for p in registry.pages()]
     assert "outreach" in keys and "campaigns" in keys
     assert registry.page("outreach") is None or not registry.page("outreach").available
@@ -131,7 +136,8 @@ def test_page_registry_and_planned_placeholders(qapp, ctx):
         assert isinstance(win.current_page(), QLabel)
         win.close()
     finally:
-        registry.unregister_page("outreach")
+        registry._pages.clear()
+        registry._pages.update(saved_pages)
 
 
 def test_settings_section_registry(qapp, ctx):
@@ -139,6 +145,7 @@ def test_settings_section_registry(qapp, ctx):
 
     from leadgen.ui.pages.settings import SettingsPage
 
+    saved_wa = registry._sections.get("whatsapp")
     registry.register_settings_section("whatsapp", "WhatsApp", "message", lambda c: QLabel("wa"))
     try:
         page = SettingsPage(ctx)
@@ -148,6 +155,8 @@ def test_settings_section_registry(qapp, ctx):
         assert ctx.setting("ui.settings_section") == "scoring"
     finally:
         registry._sections.pop("whatsapp", None)
+        if saved_wa is not None:
+            registry._sections["whatsapp"] = saved_wa
 
 
 def test_window_state_persists(qapp, ctx):
@@ -352,7 +361,7 @@ def test_bulk_actions(qapp, ctx, repo):
     page.model.set_checked(ids)
     page.request_queue()
     assert got == [page.model.checked_ids()]
-    assert any("Outreach" in m for _, m in ctx.toasts.history)
+    assert not any("later update" in m for _, m in ctx.toasts.history)   # Outreach exists now (F2)
 
     page.suppress_ids(ids[:2], confirm=False)
     idle(ctx)

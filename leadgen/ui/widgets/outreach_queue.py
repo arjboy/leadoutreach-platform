@@ -12,7 +12,7 @@ from ...services import outreach, queue_view
 from ...services.phone import display_phone
 from .. import fmt, icons, theme
 from .badge import paint_pill
-from .base import Card, Segmented, button, label, set_prop
+from .base import Card, FlowLayout, Segmented, button, label, set_prop
 from .empty_state import EmptyState
 from .topbar import SearchField
 
@@ -33,7 +33,7 @@ NOTES = {
     "chat_open_timeout": "Chat did not open in time", "claimed_elsewhere": "Already being sent",
 }
 COLS = ("Lead", "Channel", "Status", "Campaign", "When", "Note")
-WIDTHS = (250, 96, 104, 150, 96, 0)
+WIDTHS = (250, 112, 104, 150, 96, 0)
 
 
 def note_text(err: str | None) -> str:
@@ -220,6 +220,9 @@ class QueueTable(QTableView):
             else:
                 hh.setSectionResizeMode(i, QHeaderView.ResizeMode.Stretch)
 
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return QSize(600, 160)      # small hint: the table takes whatever height the page has left
+
     def mouseMoveEvent(self, e) -> None:  # noqa: N802
         row = self.rowAt(int(e.position().y()))
         if row != self.hover_row:
@@ -300,15 +303,13 @@ class QueuePanel(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(10)
-        bar = QHBoxLayout()
-        bar.setSpacing(8)
+        bar_w = QWidget()
+        bar = FlowLayout(bar_w, 8)          # wraps to a second row in narrow windows
         self.filter = Segmented(list(FILTERS), "all")
         self.filter.changed.connect(lambda _k: self._apply())
         bar.addWidget(self.filter)
-        bar.addStretch(1)
         self.search = SearchField("Search queue")
-        self.search.setMinimumWidth(160)
-        self.search.setMaximumWidth(240)
+        self.search.setFixedWidth(190)
         self._debounce = QTimer(self)
         self._debounce.setSingleShot(True)
         self._debounce.setInterval(250)
@@ -319,14 +320,17 @@ class QueuePanel(QWidget):
         self.campaign.setMinimumWidth(150)
         self.campaign.currentIndexChanged.connect(lambda _i: self._apply())
         bar.addWidget(self.campaign)
-        self.scope_btn = button("Active project", "target", "ghost", "sm", tooltip="Show items from every project")
+        self.scope_btn = button("All projects", "target", None, "sm",
+                                tooltip="Off: only the active project. On: every project.")
+        self.scope_btn.setProperty("pill", True)
         self.scope_btn.setCheckable(True)
         self.scope_btn.toggled.connect(self._scope_toggled)
         bar.addWidget(self.scope_btn)
-        lay.addLayout(bar)
+        lay.addWidget(bar_w)
 
         self.model = QueueModel(ctx.repo, lambda: ctx.country_code)
         self.table = QueueTable(self.model)
+        self.table.setMinimumHeight(150)
         self.empty = EmptyState("Nothing queued yet", "Select leads on the Leads page and choose Outreach to add "
                                 "them here.", kind="table", compact=True)
         holder = QFrame()
@@ -380,7 +384,6 @@ class QueuePanel(QWidget):
         self.project_scope = on
         self.scope_btn.blockSignals(True)
         self.scope_btn.setChecked(not on)
-        self.scope_btn.setText("All projects" if not on else "Active project")
         self.scope_btn.blockSignals(False)
         self._apply()
 
@@ -439,6 +442,7 @@ class QueuePanel(QWidget):
             n = counts.get(k, 0)
             self.filter._buttons[k].setText(f"{STATUS_LABEL[k]} {n:,}" if n else STATUS_LABEL[k])
         self._counts = counts
+        self.filter.setMinimumWidth(self.filter.sizeHint().width())
 
     def _update_state(self) -> None:
         n = self.model.total

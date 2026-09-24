@@ -160,6 +160,8 @@ class RunnerStrip(Card):
             badge = ("Quiet hours", "info")
         elif state == "running" and st.waiting_reason == "daily_cap":
             badge = ("Daily cap", "danger")
+        elif state == "finished" and st.reason == "daily_cap":
+            badge = ("Daily cap", "danger")
         elif state == "finished" and st.reason == "queue_empty":
             badge = ("Done", "success")
         elif state == "finished" and st.reason in ("aborted", "error", "channel_unavailable"):
@@ -176,6 +178,8 @@ class RunnerStrip(Card):
         self.bar_lbl.setText(f"Today {c['sent_today']} / {c['cap']}")
         active = self.ctl.is_active(ch)
         self.b_start.setVisible(not active)
+        self.b_start.setEnabled(c["pending"] > 0)
+        self.b_start.setToolTip("" if c["pending"] else "Add leads to the queue first")
         self.b_pause.setVisible(state == "running")
         self.b_resume.setVisible(state == "paused")
         self.b_stop.setVisible(active)
