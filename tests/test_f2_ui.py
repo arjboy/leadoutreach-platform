@@ -23,8 +23,6 @@ from .test_email_auth import mem_keyring, smtp_server  # noqa: E402,F401
 
 UTC = timezone.utc
 T0 = datetime(2026, 9, 24, 10, 0, 0, tzinfo=UTC).timestamp()   # Thursday 10:00 UTC
-FIXTURE = Path(__file__).parent / "fixtures" / "fake_whatsapp.html"
-BASE = QUrl.fromLocalFile(str(FIXTURE)).toString()
 
 
 @pytest.fixture(scope="module")
@@ -735,22 +733,22 @@ def test_e2e_email_through_ui_controller_runner_sender_and_local_smtp(ctx, repo,
     assert "rejected" in failed["error"].lower()
 
 
-def test_e2e_whatsapp_through_controller_and_real_session_on_fake_page(ctx, repo):
-    """The real WhatsAppSession/Sender against tests/fixtures/fake_whatsapp.html (NOT live WhatsApp)."""
+def test_e2e_whatsapp_through_controller_and_real_session_on_fake_bridge(ctx, repo):
+    """The real WhatsAppSession/Sender against an in-process fake engine (NOT live WhatsApp)."""
     from leadgen.services.whatsapp import WhatsAppSession
-    tmp = repo.db.path + ".wa"
-    Path(tmp).mkdir(exist_ok=True)
+    from .fake_bridge import FakeBridge
+    bridge = FakeBridge()
+    aid = repo.add_wa_account("Test")
+    bridge.set_state(str(aid), "connected", phone="919999999999", hasAuth=True)
 
     def factory():
-        return WhatsAppSession(profile_dir=tmp, home_url=f"{BASE}?stage=chats",
-                               send_url=f"{BASE}?phone={{phone}}&text={{text}}", status_poll_ms=80, job_poll_ms=60,
-                               open_timeout_s=8, confirm_timeout_s=3, human_pause_s=(0.02, 0.05), min_gap_s=0,
-                               rng=random.Random(3), storage_name=f"f2-{uuid.uuid4().hex[:8]}")
+        return WhatsAppSession(repo=repo, engine=bridge.engine(), poll_s=0.05, rng=random.Random(3))
     rt = runtime.attach(ctx, session_factory=factory, autostart_timer=False)
     outreach.Limits(daily_cap=30, min_delay_s=0, max_delay_s=0, quiet_start=0, quiet_end=0).save(repo, "whatsapp")
     ids = mk_leads(repo, 2)
-    bad = repo.upsert_lead({"name": "Invalid", "phone": "9000000000000"[:12]}, project_id=None)[0]
+    bad = repo.upsert_lead({"name": "NoWa", "phone": "9000000000000"[:12]}, project_id=None)[0]
     repo.update_lead(bad, {"phone_norm": "000000000000"})
+    bridge.not_on_whatsapp.add("000000000000")
     outreach.enqueue(repo, [*ids, bad], "whatsapp", body="Hello {name}")
     rt.whatsapp_connect()
     wait_for(lambda: rt.whatsapp_session().is_connected(), 15)
@@ -758,8 +756,10 @@ def test_e2e_whatsapp_through_controller_and_real_session_on_fake_page(ctx, repo
     assert ok, msg
     st = wait_finished(rt, "whatsapp", 40)
     assert st.sent == 2 and st.failed == 1, (st, repo.list_queue("whatsapp"))
-    assert repo.get_lead(bad)["status"] == "bad"
+    assert len(bridge.sent) == 2 and all(m["typingMs"] > 0 for m in bridge.sent)
+    assert any("not_on_whatsapp" in (q["error"] or "") for q in repo.list_queue("whatsapp", "failed"))
     rt.shutdown()
+    bridge.close()
     QTest.qWait(50)
     assert not rt.has_session()
 

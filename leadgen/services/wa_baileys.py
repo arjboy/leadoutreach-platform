@@ -508,7 +508,7 @@ def send_flow(engine: WaEngine, account_id: int | str, phone: str, text: str, *,
             st = engine.status(account_id)
         state = st.get("state")
         if state != "connected":
-            res.error = "logged_out" if state == "logged_out" and st.get("hasAuth") is False else "not_connected"
+            res.error = "logged_out" if state == "logged_out" else "not_connected"
             return res
         if cancelled():
             res.error = "cancelled"

@@ -5,11 +5,6 @@ import sys
 
 from PySide6.QtCore import Qt
 
-try:  # must be imported BEFORE the QApplication exists (QtWebEngine shares the GL context)
-    from PySide6 import QtWebEngineWidgets  # noqa: F401
-except ImportError:  # pragma: no cover - WhatsApp needs it, the rest of the app does not
-    QtWebEngineWidgets = None
-
 from PySide6.QtWidgets import QApplication
 
 from . import theme

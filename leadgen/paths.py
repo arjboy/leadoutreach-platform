@@ -37,10 +37,6 @@ def backups_dir() -> Path:
     return _sub("backups")
 
 
-def wa_profile_dir() -> Path:
-    return _sub("wa_profile")
-
-
 def wa_accounts_dir() -> Path:
     """Parent of every WhatsApp account's Baileys auth folder: <data>/wa_accounts/<account id>/."""
     return _sub("wa_accounts")

@@ -4,8 +4,8 @@
 use so tests and the screenshot pipeline get it for free). Nothing here starts Chromium until the user opens the
 WhatsApp settings, presses Reconnect, or starts a WhatsApp send.
 
-Threading: the OutreachRunner runs on a QThread (``RunnerWorker``); all sender objects that touch QtWebEngine are
-created on the GUI thread (``Runtime.send_fn``) and marshal the actual work to it (see services/whatsapp.py).
+Threading: the OutreachRunner runs on a QThread (``RunnerWorker``); the WhatsApp sender talks to the Baileys engine over local HTTP
+and is safe to call from that worker thread (see services/whatsapp.py).
 """
 from __future__ import annotations
 
@@ -338,10 +338,9 @@ class Runtime(QObject):
         if self._session is not None:
             return self._session.has_saved_login()
         try:
-            d = paths.wa_profile_dir()
-            return d.exists() and any(p.name in ("IndexedDB", "Local Storage", "Service Worker")
-                                      for p in d.iterdir())
-        except OSError:
+            return any((paths.wa_accounts_dir() / str(r["id"]) / "creds.json").is_file()
+                       for r in self.repo.list_wa_accounts())
+        except Exception:  # noqa: BLE001
             return False
 
     def whatsapp_connect(self) -> None:
@@ -464,7 +463,7 @@ class Runtime(QObject):
             self._watch_worker.wait(5000)
         for panel in list(self.panels):
             try:
-                panel.shutdown()          # detach the web view from the page before the page is deleted
+                panel.shutdown()
             except Exception:  # noqa: BLE001
                 log.exception("WhatsApp panel shutdown failed")
         self.panels.clear()

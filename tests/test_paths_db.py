@@ -12,7 +12,7 @@ from leadgen.db.repo import Repo
 def test_paths_env_and_dirs(data_dir):
     assert paths.data_dir() == data_dir
     assert paths.db_path() == data_dir / "leadgen.db"
-    for fn in (paths.logs_dir, paths.exports_dir, paths.backups_dir, paths.wa_profile_dir):
+    for fn in (paths.logs_dir, paths.exports_dir, paths.backups_dir, paths.wa_accounts_dir):
         assert fn().is_dir()
 
 
@@ -32,10 +32,10 @@ def test_paths_dev(monkeypatch):
 
 def test_migrations_idempotent(data_dir):
     db = Database(paths.db_path())
-    assert migrate(db) == 2
-    assert migrate(db) == 2
-    assert current_version(db) == 2
-    assert db.conn().execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 2
+    assert migrate(db) == 3
+    assert migrate(db) == 3
+    assert current_version(db) == 3
+    assert db.conn().execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 3
     Repo(db)
     names = {r[0] for r in db.conn().execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"leads", "activity", "templates", "suppression", "searches", "outreach_queue", "campaigns",

@@ -22,7 +22,6 @@ from PySide6.QtCore import QCoreApplication, QEvent, QObject, Signal  # noqa: E4
 from . import theme  # noqa: E402
 from .screenshots import SIZE, grab, pump, settle  # noqa: E402
 
-FIXTURE = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "fake_whatsapp.html"
 
 
 class FakeSession(QObject):
@@ -312,9 +311,8 @@ def run(out_dir: str, only: str | None = None) -> list[Path]:
             _shot(win, ctx, out, f"{t}-populated-settings-email", shots, only)
             if not only or "whatsapp-notstarted" in only:
                 from ..services.whatsapp import WhatsAppSession
-                rt._session = None          # swap the stub for a real (never started) session: the panel needs a page
-                rt._session_factory = lambda: WhatsAppSession(profile_dir=Path(tmp.name) / f"wa_ns_{mode}",
-                                                              storage_name=f"shots-ns-{mode}")
+                rt._session = None          # swap the stub for a real (never started) session: the panel needs the accounts API
+                rt._session_factory = lambda: WhatsAppSession(repo=repo)
                 rt.panels.clear()
                 st.show_section("whatsapp")
                 pump(300)
@@ -341,15 +339,16 @@ def run(out_dir: str, only: str | None = None) -> list[Path]:
 
 
 def run_settings_connected(out_dir: str, only: str | None = None) -> list[Path]:
-    """Settings > WhatsApp in the 'Connected' state: the REAL session against the local fake WhatsApp page."""
-    from PySide6.QtCore import QUrl
-
+    """Settings > WhatsApp in the 'Connected' state: the REAL session against an in-process fake engine (no network)."""
     from ..db.repo import Repo
     from ..services.whatsapp import WhatsAppSession
     from . import runtime
     from .app import create_app
     from .context import AppContext
     from .main_window import MainWindow
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from tests.fake_bridge import FakeBridge
 
     create_app()
     out = Path(out_dir)
@@ -361,14 +360,18 @@ def run_settings_connected(out_dir: str, only: str | None = None) -> list[Path]:
     repo = Repo(base / "wa.db")
     repo.set_setting("first_run_done", "1")
     repo.set_setting("user_name", "Arth Sharma")
-    home = QUrl.fromLocalFile(str(FIXTURE)).toString()
+    bridge = FakeBridge()
+    a1 = repo.add_wa_account("Sales phone")
+    a2 = repo.add_wa_account("Backup number")
+    repo.set_active_wa_account(a1)
+    bridge.set_state(str(a1), "connected", phone="919876543210", hasAuth=True)
+    bridge.set_state(str(a2), "connected", phone="919811122233", hasAuth=True)
     try:
         for mode in ("dark", "light"):
             tm.set_mode(mode)
             ctx = AppContext(repo)
             rt = runtime.attach(ctx, session_factory=lambda: WhatsAppSession(
-                profile_dir=base / f"wa_{mode}", home_url=f"{home}?stage=chats", status_poll_ms=200,
-                storage_name=f"shots-{mode}"), autostart_timer=False)
+                repo=repo, engine=bridge.engine(), poll_s=0.1), autostart_timer=False)
             win = MainWindow(ctx)
             win.resize(*SIZE)
             win.show()
@@ -376,7 +379,7 @@ def run_settings_connected(out_dir: str, only: str | None = None) -> list[Path]:
             st = win.pages["settings"]
             st.show_section("whatsapp")
             pump(200)
-            st.sections["whatsapp"].ensure().login()
+            st.sections["whatsapp"].ensure().session.start()
             end = time.monotonic() + 15
             while time.monotonic() < end and not rt.whatsapp_session().is_connected():
                 pump(100)
@@ -391,6 +394,7 @@ def run_settings_connected(out_dir: str, only: str | None = None) -> list[Path]:
             win.deleteLater()
             pump(100)
     finally:
+        bridge.close()
         repo.close()
         tmp.cleanup()
     return shots
