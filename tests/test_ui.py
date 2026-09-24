@@ -438,6 +438,31 @@ def test_search_page_runs_scraper_worker(qapp, ctx, repo):
     assert repo.count_leads() == 1 and changed
 
 
+def test_run_button_click_does_not_pass_checked_flag_as_factory(qapp, ctx, repo, monkeypatch):
+    """Regression: clicked(False) used to arrive as scraper_factory=False -> "'bool' object is not callable"."""
+    from leadgen import workers
+    from leadgen.ui.pages.search import SearchPage
+
+    seen = {}
+
+    class CapturingWorker(workers.ScrapeWorker):
+        def __init__(self, *a, **kw):
+            seen["factory"] = kw.get("scraper_factory", "missing")
+            super().__init__(*a, **kw)
+
+        def start(self):  # never launch a real browser from the test
+            seen["started"] = True
+
+    monkeypatch.setattr(workers, "ScrapeWorker", CapturingWorker)
+    repo.create_project("Dental")
+    page = SearchPage(ctx)
+    page._engine_ok = True
+    page.niches.add("Dentist")
+    page.cities.add("Pune")
+    page.run_btn.click()
+    assert seen.get("started") and seen["factory"] is None
+
+
 def test_scrape_worker_pause_cancel_plumbing(qapp, repo):
     from leadgen.workers import ScrapeWorker
 

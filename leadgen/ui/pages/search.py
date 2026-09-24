@@ -379,6 +379,9 @@ class SearchPage(Page):
         self._update_estimate()
 
     def start(self, scraper_factory=None) -> bool:
+        # QAbstractButton.clicked passes its `checked` bool as the first argument
+        if not callable(scraper_factory):
+            scraper_factory = None
         niches, cities = self.niches.tags(), self.cities.tags()
         if not niches or not cities or self.worker is not None:
             return False
