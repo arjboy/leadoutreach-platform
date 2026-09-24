@@ -17,12 +17,14 @@ PySide6 UI; portable; fresh empty data for every new user; owner's legacy DB use
    Legacy DB: `C:/Users/arjbo/lead-gen/leads.db`, table `leads(phone PK, name, city, source, rating, website,
    instagram, status, variant, first_seen, last_sent)`, plus `optouts(phone, reason, optout_at)`,
    `sends_log`. ~5166 rows. Legacy may have extra cols score/tags/notes/pipeline/email (added by old prototype).
-3. WHATSAPP: in-app login. Embedded QtWebEngine view of https://web.whatsapp.com with a persistent profile stored
-   in `data/wa_profile/`. User scans QR once; session persists. Outreach sends via the logged-in session
-   (open chat by wa.me-style deep link inside the web view, insert text, click send), with: per-day cap (default 30),
-   randomized delay 45-120s between messages, quiet hours, warm-up ramp option, stop on 3 consecutive failures,
-   suppression-list check before every send, and a visible "session status" indicator (Not logged in / Connected).
-   Show one-time honest notice: automating WhatsApp Web can get numbers restricted; use low volume.
+3. WHATSAPP: direct-protocol engine (no browser). A bundled Node.js sidecar (`leadgen/wa_engine/`, Baileys) runs ONE process
+   managing one WhatsApp socket per account, on 127.0.0.1 with a per-launch bearer token; logins persist in
+   `data/wa_accounts/<id>/`. User links a number once via a native QR code (or a phone-number pairing code). Outreach sends
+   through the engine (check the number is on WhatsApp -> human-like typing delay -> send -> wait for server ack), with: per-day cap
+   (default 30), randomized delay 45-120s between messages, quiet hours, warm-up ramp option, stop on 3 consecutive failures,
+   suppression-list check before every send, and a visible per-account status pill (Connected / Scan QR / Connecting / Logged out /
+   Error). Show one-time honest notice: automating an unofficial WhatsApp connection can get numbers restricted; use low volume.
+   See docs/WHATSAPP_ENGINE.md. QtWebEngine has been removed from the project.
 4. EMAIL: "Sign in with Google" (OAuth installed-app loopback flow, scope gmail.send + userinfo.email) AND "Sign in with
    Microsoft" is optional/skip; PLUS generic SMTP (host/port/user/app-password) as fallback that works with zero cloud
    setup. Tokens stored via `keyring` (fallback: file in data/ with obfuscation is NOT acceptable — use keyring; if
@@ -60,7 +62,7 @@ AND has website; else Medium.
 paths.py, config.py(settings kv wrapper), db/{connection.py,migrations.py,repo.py}, services/{phone.py, scoring.py,
 importer.py (csv/xlsx/legacy), exporter.py (csv/xlsx), scraper.py (engine, no Qt), enrichment.py (site email finder,
 robots-respecting), outreach.py (templates merge, suppression, limiter, queue runner logic, no Qt),
-whatsapp.py (QtWebEngine session+sender), email_auth.py (google oauth + smtp accounts), email_sender.py, scheduler.py},
+whatsapp.py (Qt facade + sender) + wa_baileys.py (engine manager, no Qt) + wa_engine/ (Node sidecar), email_auth.py (google oauth + smtp accounts), email_sender.py, scheduler.py},
 ui/{theme.py, widgets/*, main_window.py, pages/{dashboard,search,leads,outreach,campaigns,settings,wizard}.py},
 workers.py (QThread wrappers), resources/(icons svg, fonts), tests/, build/{LeadGen.spec, build.ps1}.
 
@@ -97,11 +99,9 @@ state that all data is stored locally and nothing is kept by us.
    written to the activity log and an exportable send log. Runner survives app restart (state in DB) and resumes only on user action
    (or the opt-in scheduler).
 4. Multi-account WhatsApp: accounts registry (`whatsapp_accounts`: id, label, phone if detectable, created_at, last_connected,
-   status, daily_cap override); each account has its OWN persistent QtWebEngine profile dir `data/wa_profiles/<id>/`. UI: list of
-   saved accounts with status pill, "Add account" (new profile -> QR), "Switch" (make active; only one live session at a time is
-   fine), "Log out"/"Remove" (clears that profile's storage, with confirm), rename. Campaign option: single account OR rotate
-   round-robin across selected accounts with per-account daily caps/warm-up tracked separately. Migrate the existing single
-   `data/wa_profile/` into account #1 transparently.
+   status, daily_cap override); each account has its OWN Baileys auth dir `data/wa_accounts/<id>/` (several sockets can be connected at once). UI: list of
+   saved accounts with status pill, "Add account" (new auth dir -> QR / pairing code), "Set active" (used for manual/test sends; others stay connected), "Log out"/"Remove" (deletes only that account's auth dir, with confirm), rename. Campaign option: single account OR rotate
+   round-robin across selected accounts with per-account daily caps/warm-up tracked separately. (A WhatsApp Web browser login cannot be migrated to the new engine: re-link once by QR.)
 5. Multi-account Email: same pattern on top of email_auth (multiple Google/SMTP accounts, per-account daily caps, default account,
    switch, sign out/remove, needs_reauth state, optional rotation). Secrets stay in Windows Credential Manager (keyring).
 6. Privacy panel (top of Outreach section + Settings > About): plain-language notice — "Everything is stored locally on this
