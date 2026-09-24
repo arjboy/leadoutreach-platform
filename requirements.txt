@@ -1,0 +1,11 @@
+PySide6
+selenium
+beautifulsoup4
+pandas
+openpyxl
+keyring
+requests
+google-auth
+google-auth-oauthlib
+google-api-python-client
+pytest
