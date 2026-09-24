@@ -60,6 +60,30 @@ def button(text: str = "", icon: str | None = None, variant: str | None = None, 
     return b
 
 
+class ElidedLabel(QLabel):
+    """Single-line label that ends in an ellipsis instead of clipping or forcing width."""
+
+    def __init__(self, text: str = "", role: str | None = None) -> None:
+        super().__init__(text)
+        if role:
+            self.setProperty("role", role)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.setToolTip(text)
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        return QSize(24, super().minimumSizeHint().height())
+
+    def paintEvent(self, _e) -> None:  # noqa: N802
+        from PySide6.QtGui import QPainter
+
+        p = QPainter(self)
+        p.setPen(self.palette().color(self.foregroundRole()))
+        p.setFont(self.font())
+        txt = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight, self.width())
+        p.drawText(self.rect(), int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft), txt)
+        p.end()
+
+
 class LayoutButton(QPushButton):
     """A QPushButton that hosts a child layout and sizes itself from it.
 

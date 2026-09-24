@@ -8,7 +8,7 @@ from typing import Any
 from PySide6.QtCore import QEvent, QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QAction, QDesktopServices
 from PySide6.QtWidgets import (
-    QFileDialog, QFrame, QHBoxLayout, QMenu, QStackedWidget, QVBoxLayout, QWidget,
+    QFileDialog, QFrame, QHBoxLayout, QMenu, QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from ... import paths
@@ -96,6 +96,7 @@ class BulkBar(QFrame):
         lay.addWidget(menu_btn("Score", "flame", [(s, lambda _=False, s=s: page.bulk_set("score", s)) for s in SCORES]))
         lay.addWidget(menu_btn("Tags", "tag", [("Add a tag…", page.bulk_add_tag_prompt),
                                                ("Remove a tag…", page.bulk_remove_tag_prompt)]))
+        self._labelled = []
         for text, icon, fn, tip in (
             ("Outreach", "send", page.request_queue, "Add to the outreach queue"),
             ("Do not contact", "ban", page.bulk_suppress, "Add to the do-not-contact list"),
@@ -104,11 +105,14 @@ class BulkBar(QFrame):
             b = button(text, icon, "ghost", "sm", tooltip=tip)
             b.clicked.connect(fn)
             lay.addWidget(b)
+            self._labelled.append((b, text))
         d = button("Delete", "trash", "ghost", "sm", icon_role="danger")
         d.setStyleSheet(f"color: {theme.hex_('danger')};")
         theme.on_change(lambda *_: d.setStyleSheet(f"color: {theme.hex_('danger')};"), d)
         d.clicked.connect(page.bulk_delete)
         lay.addWidget(d)
+        self._labelled.append((d, "Delete"))
+        self._compact = False
         lay.addSpacing(4)
         x = button("", "x", "ghost", "sm", tooltip="Clear selection (Esc)")
         x.clicked.connect(page.model.clear_checked)
@@ -122,8 +126,24 @@ class BulkBar(QFrame):
         self.adjustSize()
         self.reposition()
 
+    def _set_compact(self, on: bool) -> None:
+        """Icon-only secondary actions when the table is too narrow for the full bar."""
+        if on == self._compact:
+            return
+        self._compact = on
+        for b, text in self._labelled:
+            b.setText("" if on else text)
+            b.setToolTip(text if on else b.toolTip())
+            b.setProperty("icononly", on)
+            b.style().unpolish(b)
+            b.style().polish(b)
+
     def reposition(self) -> None:
         host = self.parentWidget()
+        self._set_compact(False)
+        self.adjustSize()
+        if self.width() > host.width() - 24:
+            self._set_compact(True)
         self.adjustSize()
         self.move((host.width() - self.width()) // 2, host.height() - self.height() - 24)
         self.raise_()
@@ -163,12 +183,22 @@ class LeadsPage(Page):
         tb.setContentsMargins(0, 0, 0, 0)
         tb.setSpacing(8)
         self.search = SearchField("Search leads", "Ctrl F")
-        self.search.setFixedWidth(300)
+        self.search.setMinimumWidth(150)
+        self.search.setMaximumWidth(300)
         self.search.textChanged.connect(self._on_text)
         tb.addWidget(self.search)
         self.filters = FilterBar(ctx.repo)
         self.filters.changed.connect(self._apply_filters)
-        tb.addWidget(self.filters, 1)
+        # pills scroll sideways instead of forcing a wider window when many filters are active
+        pill_scroll = QScrollArea()
+        pill_scroll.setWidget(self.filters)
+        pill_scroll.setWidgetResizable(True)
+        pill_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        pill_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        pill_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        pill_scroll.setFixedHeight(34)
+        pill_scroll.setMinimumWidth(200)
+        tb.addWidget(pill_scroll, 1)
         self.columns_btn = button("", "columns", "ghost", tooltip="Show or hide columns")
         self.col_menu = QMenu(self.columns_btn)
         popup_menu(self.columns_btn, self.col_menu)

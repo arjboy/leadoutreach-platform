@@ -120,6 +120,14 @@ def _shoot_main(ctx, win, out: Path, tag: str, populated: bool) -> list[Path]:
         for t in list(win.toasts.toasts):
             t.dismiss()
         pump(300)
+    # minimum-ish window: layouts must still fit without clipping
+    win.resize(1100, 720)
+    for key in ("dashboard", "leads"):
+        win.navigate(key)
+        settle(ctx)
+        shots.append(grab(win, out / f"{tag}-{key}-1100px.png"))
+    win.resize(*SIZE)
+    settle(ctx)
     st = win.pages["settings"]
     win.navigate("settings")
     for sec in ("scoring", "compliance", "data", "about"):

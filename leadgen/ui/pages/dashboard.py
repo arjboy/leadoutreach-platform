@@ -8,7 +8,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QStackedWidget, QVBoxLayout, QWidget
 
 from .. import fmt, icons, theme
-from ..widgets.base import LayoutButton
+from ..widgets.base import ElidedLabel, LayoutButton
 from ..widgets import (
     AreaChart, BarList, Card, EmptyState, FunnelChart, Segmented, Skeleton, StatCard, button, label,
 )
@@ -121,10 +121,10 @@ class _ActionRow(LayoutButton):
         lay.addWidget(ic)
         col = QVBoxLayout()
         col.setSpacing(1)
-        t = label(title)
+        t = ElidedLabel(title)
         t.setStyleSheet("font-weight: 500;")
         col.addWidget(t)
-        col.addWidget(label(sub, "faint"))
+        col.addWidget(ElidedLabel(sub, "faint"))
         lay.addLayout(col, 1)
         arrow = QLabel()
         arrow.setPixmap(icons.pixmap("chevron-right", "text_faint", 14))
@@ -230,8 +230,8 @@ class DashboardPage(Page):
 
         row = QHBoxLayout()
         row.setSpacing(16)
-        self.chart_card = Card("Leads added", "New leads saved per period")
-        self.range = Segmented([("30d", "30 days"), ("90d", "90 days"), ("12m", "12 months")], "30d")
+        self.chart_card = Card("Leads added", "New leads per period")
+        self.range = Segmented([("30d", "30 days"), ("90d", "90 days"), ("12m", "Year")], "30d")
         self.range.changed.connect(self._set_range)
         self.chart_card.add_action(self.range)
         self.chart = AreaChart()

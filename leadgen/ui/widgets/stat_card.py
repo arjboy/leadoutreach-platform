@@ -30,7 +30,8 @@ class _IconTile(QWidget):
 class DeltaChip(QLabel):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.setMinimumHeight(18)
         self._val: float | None = None
         self._suffix = ""
         theme.on_change(lambda *_: self._paint(), self)
@@ -70,6 +71,7 @@ class StatCard(QFrame):
         top.setSpacing(10)
         top.addWidget(_IconTile(icon, role))
         self.title = label(title, "small")
+        self.title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         top.addWidget(self.title, 1)
         lay.addLayout(top)
         mid = QHBoxLayout()
@@ -89,10 +91,23 @@ class StatCard(QFrame):
     def sizeHint(self) -> QSize:  # noqa: N802
         return QSize(240, 124)
 
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        return QSize(150, 124)
+
+    def resizeEvent(self, e) -> None:  # noqa: N802
+        # the sparkline is decoration: drop it before the numbers get cramped
+        self._fit()
+        super().resizeEvent(e)
+
+    def _fit(self) -> None:
+        has_series = bool(getattr(self, "_has_series", False))
+        self.spark.setVisible(has_series and self.width() >= 250)
+
     def set(self, value: int | str, delta: float | None = None, series: list[float] | None = None,
             delta_suffix: str = "vs last week") -> None:
         self.value.setText(f"{value:,}" if isinstance(value, int) else str(value))
         self.delta.set_delta(delta, delta_suffix)
         if series is not None:
             self.spark.set_values(series)
-            self.spark.setVisible(len(series) > 1 and any(series))
+            self._has_series = len(series) > 1 and any(series)
+            self._fit()
