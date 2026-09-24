@@ -59,11 +59,16 @@ COL_INDEX = {c.key: i for i, c in enumerate(COLUMNS)}
 
 def sorted_ids(repo, filters: dict[str, Any] | None, sort: str = "created_at", direction: str = "desc") -> list[int]:
     """Ids of every lead matching ``filters`` in display order. Run this on a worker thread."""
+    from ...db import repo as repo_mod
+
     where, params = repo._where(filters)
     col = sort if sort in SORTABLE else "created_at"
     d = "ASC" if str(direction).lower() == "asc" else "DESC"
     coll = " COLLATE NOCASE" if col in _TEXT_COLS else ""
-    sql = f"SELECT id FROM leads{where} ORDER BY ({col} IS NULL), {col}{coll} {d}, id {d}"
+    # follow the repo's FROM clause / column qualification if it joins other tables
+    lead_from = getattr(repo_mod, "_LEAD_FROM", "FROM leads")
+    expr = getattr(repo_mod, "SORT_SQL", {}).get(col, f"leads.{col}")
+    sql = f"SELECT leads.id {lead_from}{where} ORDER BY ({expr} IS NULL), {expr}{coll} {d}, leads.id {d}"
     return [r[0] for r in repo.db.conn().execute(sql, params).fetchall()]
 
 
