@@ -10,7 +10,7 @@ from typing import Any
 from PySide6.QtCore import QTimer, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QDoubleSpinBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLineEdit, QPlainTextEdit,
+    QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLineEdit, QPlainTextEdit,
     QScrollArea, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -359,24 +359,42 @@ class AdvancedSection(Section):
         self.btn.clicked.connect(self.pick)
         card.add(_field("Import legacy lead-gen DB", "Copies leads and opt-outs from the old lead-gen SQLite file. "
                         "The old file is opened read-only.", self.btn))
+        self.dest = QComboBox()
+        self.dest.setMaximumWidth(340)
+        card.add(_field("Destination project", "Imported leads go into this project. The default creates a project "
+                        "called Legacy import.", self.dest))
         self.lay.addWidget(card)
+        self._fill_dest()
+        ctx.projectsChanged.connect(self._fill_dest)
         self.finish()
+
+    def _fill_dest(self) -> None:
+        cur = self.dest.currentData()
+        self.dest.clear()
+        self.dest.addItem("Legacy import (new project)", None)
+        for pr in self.ctx.repo.list_projects():
+            self.dest.addItem(pr["name"], int(pr["id"]))
+        i = self.dest.findData(cur)
+        self.dest.setCurrentIndex(max(0, i))
 
     def pick(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Legacy leads.db", str(Path.home()), "SQLite (*.db)")
         if path:
             self.run_import(path)
 
-    def run_import(self, path: str) -> None:
+    def run_import(self, path: str, project_id: int | None = None) -> None:
         from ...services.importer import import_legacy_db
+        project_id = project_id if project_id is not None else self.dest.currentData()
         self.btn.setEnabled(False)
 
         def done(c: dict[str, int]) -> None:
             self.btn.setEnabled(True)
+            self.ctx.projects_changed()
             self.ctx.leadsChanged.emit()
             self.ctx.toast(f"Imported {c.get('added', 0):,} leads, {c.get('duplicate', 0):,} duplicates, "
                            f"{c.get('optouts', 0):,} opt-outs", "success", timeout=8000)
-        self.ctx.run(import_legacy_db, path, self.ctx.repo, self.ctx.country_code, on_result=done,
+        self.ctx.run(import_legacy_db, path, self.ctx.repo, self.ctx.country_code, project_id=project_id,
+                     on_result=done,
                      on_error=lambda m: (self.btn.setEnabled(True), self.ctx.toast(f"Import failed: {m}", "danger")))
 
 

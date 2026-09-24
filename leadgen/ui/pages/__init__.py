@@ -14,6 +14,7 @@ def _lazy(module: str):
 
 CORE = (
     ("dashboard", "Dashboard", "dashboard", 10),
+    ("projects", "Projects", "folder", 15),
     ("search", "Find leads", "search", 20),
     ("leads", "Leads", "users", 30),
     ("settings", "Settings", "settings", 90),

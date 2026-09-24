@@ -107,13 +107,15 @@ class ScrapeWorker(Worker):
                  max_per_query: int | None = None, min_rating: float | None = None,
                  skip_no_phone: bool = False, default_cc: str = "91", score_threshold: float = 4.0,
                  delay: tuple[float, float] = (2.0, 4.0), scraper_factory: Callable[..., Any] | None = None,
-                 parent=None) -> None:
+                 project_id: int | None = None, parent=None) -> None:
         super().__init__(parent)
         self.repo = repo
         self.niches, self.cities = list(niches), list(cities)
         self.opts = {"max_per_query": max_per_query, "min_rating": min_rating, "skip_no_phone": skip_no_phone}
         self.ctor = {"headless": headless, "delay": delay, "default_cc": default_cc,
                      "score_threshold": score_threshold}
+        if project_id is not None:
+            self.ctor["project_id"] = int(project_id)   # searches save into this project
         self._factory = scraper_factory
         self._scraper = None
         self._lock = threading.Lock()

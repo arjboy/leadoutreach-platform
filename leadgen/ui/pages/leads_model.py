@@ -21,12 +21,14 @@ from ...db.repo import SORTABLE
 from ...services.phone import display_phone
 from .. import fmt, icons, theme
 from ..widgets.badge import paint_pill, paint_tag, role_for
+from ..widgets.project import paint_project_chip
 
 PAGE_SIZE = 100
 MAX_PAGES = 40
 LeadRole = Qt.ItemDataRole.UserRole + 1
 IdRole = Qt.ItemDataRole.UserRole + 2
 _TEXT_COLS = {"name", "city", "niche", "email", "website", "source", "phone", "phone_norm"}
+PROJECT_COL = "project"
 
 
 @dataclass
@@ -44,6 +46,7 @@ COLUMNS: list[Column] = [
     Column("phone", "Phone", 150, "phone_norm"),
     Column("city", "City", 120, "city"),
     Column("niche", "Niche", 130, "niche"),
+    Column("project", "Project", 150, "project_name", default=False),   # shown only in "All projects"
     Column("rating", "Rating", 104, "rating"),
     Column("score", "Score", 96, "score"),
     Column("pipeline", "Pipeline", 116, "pipeline"),
@@ -62,9 +65,9 @@ def sorted_ids(repo, filters: dict[str, Any] | None, sort: str = "created_at", d
     from ...db import repo as repo_mod
 
     where, params = repo._where(filters)
-    col = sort if sort in SORTABLE else "created_at"
+    col = sort if (sort in SORTABLE or sort == "project_name") else "created_at"
     d = "ASC" if str(direction).lower() == "asc" else "DESC"
-    coll = " COLLATE NOCASE" if col in _TEXT_COLS else ""
+    coll = " COLLATE NOCASE" if col in _TEXT_COLS or col == "project_name" else ""
     # follow the repo's FROM clause / column qualification if it joins other tables
     lead_from = getattr(repo_mod, "_LEAD_FROM", "FROM leads")
     expr = getattr(repo_mod, "SORT_SQL", {}).get(col, f"leads.{col}")
@@ -79,7 +82,10 @@ def fetch_rows(repo, ids: list[int]) -> dict[int, dict[str, Any]]:
     conn = repo.db.conn()
     for i in range(0, len(ids), 500):
         chunk = ids[i:i + 500]
-        for r in conn.execute(f"SELECT * FROM leads WHERE id IN ({','.join('?' * len(chunk))})", chunk):
+        for r in conn.execute(
+                "SELECT leads.*, p.name AS project_name, p.color AS project_color FROM leads "
+                f"LEFT JOIN projects p ON p.id = leads.project_id WHERE leads.id IN ({','.join('?' * len(chunk))})",
+                chunk):
             out[r["id"]] = dict(r)
     return out
 
@@ -115,7 +121,11 @@ class LeadsModel(QAbstractTableModel):
         gen = self._gen
         self.loading = True
         self.loadingChanged.emit(True)
-        args = (self.repo, dict(self.filters), self.sort_key, self.sort_dir)
+        filters = dict(self.filters)
+        pid = self.ctx.active_project_id       # read on the UI thread; the worker only gets the number
+        if pid is not None:
+            filters["project_id"] = pid
+        args = (self.repo, filters, self.sort_key, self.sort_dir)
         if sync:
             self._apply(gen, sorted_ids(*args))
         else:
@@ -211,6 +221,8 @@ class LeadsModel(QAbstractTableModel):
             return lead.get("tags") or ""
         if key == "sel":
             return ""
+        if key == "project":
+            return lead.get("project_name") or ""
         v = lead.get(key)
         return "" if v is None else str(v)
 
@@ -327,6 +339,11 @@ class LeadDelegate(QStyledItemDelegate):
             v = lead.get(key) or ""
             if v:
                 paint_pill(p, x, cy, v if key != "status" else v.capitalize(), role_for(key, v))
+        elif key == "project":
+            if lead.get("project_name"):
+                paint_project_chip(p, x, cy, lead["project_name"], lead.get("project_color"), right - x)
+            else:
+                self._faint(p, x, r, "None")
         elif key == "tags":
             tx = x
             tags = [t for t in (lead.get("tags") or "").split(",") if t.strip()]

@@ -14,8 +14,9 @@ from PySide6.QtWidgets import (
 
 from ... import workers
 from ...db.repo import SCORES
-from .. import fmt, icons, theme
+from .. import fmt, icons, project_actions as pa, theme
 from ..widgets import Badge, Card, EmptyState, ProgressRing, TagInput, button, divider, label
+from ..widgets.project import ProjectSelector
 from .base import Page
 
 NICHE_SUGGESTIONS = ["Dentist", "Salon", "Gym", "Cafe", "Restaurant", "Bakery", "Physiotherapist", "Architect",
@@ -92,6 +93,15 @@ class SearchPage(Page):
             nl.addWidget(label("The search engine isn't installed in this build, so searches can't run yet. "
                                "Everything else works.", None, wrap=True), 1)
             form.add(note)
+        form.add(label("Saving to", "caption"))
+        target_row = QHBoxLayout()
+        target_row.setSpacing(10)
+        self.target = ProjectSelector(ctx)
+        self.target.changed.connect(self._target_changed)
+        target_row.addWidget(self.target)
+        self.target_hint = label("", "faint", wrap=True)
+        target_row.addWidget(self.target_hint, 1)
+        form.add(target_row)
         form.add(label("Niches", "caption"))
         self.niches = TagInput("e.g. Dentist, Salon, Gym", NICHE_SUGGESTIONS)
         form.add(self.niches)
@@ -227,9 +237,64 @@ class SearchPage(Page):
         self.max_per.valueChanged.connect(lambda *_: self._update_estimate())
         theme.on_change(lambda *_: self._restyle(), self)
         self._restyle()
+        ctx.activeProjectChanged.connect(self._on_active_project)
+        ctx.projectsChanged.connect(self._revalidate_target)
+        self._init_target()
         self._set_state("idle")
         self._update_estimate()
         self.load_history()
+
+    # ---- project target ----------------------------------------------------------
+    def _init_target(self) -> None:
+        active = self.ctx.active_project_id
+        if active is None:
+            try:
+                last = int(self.ctx.setting("search.project_id", "") or 0)
+            except ValueError:
+                last = 0
+            projects = [p["id"] for p in self.ctx.repo.list_projects()]
+            active = last if last in projects else (projects[0] if projects else None)
+        self.target.set_project(active)
+        self._update_target_hint()
+
+    def _update_target_hint(self) -> None:
+        if self.target.project_id is None:
+            self.target_hint.setText("No project yet. You will be asked to create one when you start.")
+        else:
+            self.target_hint.setText("New leads are saved here.")
+
+    def _target_changed(self, _pid) -> None:
+        self._update_target_hint()
+        if self.worker is None:
+            self.load_history()
+
+    def _on_active_project(self, pid) -> None:
+        if self.worker is None and pid is not None:
+            self.target.set_project(pid)
+            self._update_target_hint()
+            self.load_history()
+
+    def _revalidate_target(self) -> None:
+        if self.worker is not None:
+            return
+        cur = self.target.project_id
+        row = self.ctx.repo.get_project(cur) if cur is not None else None
+        if row is None or row["status"] != "active":
+            self._init_target()
+            self.load_history()
+        else:
+            self.target.set_project(cur)   # picks up a rename or recolour
+
+    def _ensure_project(self) -> int | None:
+        """The project this search saves into. Prompts to create one on a fresh install."""
+        pid = self.target.project_id
+        if pid is not None:
+            return pid
+        pid = pa.new_project(self.ctx, self.window(), activate=True)
+        if pid is not None:
+            self.target.set_project(pid)
+            self._update_target_hint()
+        return pid
 
     # ---- look ------------------------------------------------------------------
     def _restyle(self) -> None:
@@ -261,7 +326,7 @@ class SearchPage(Page):
 
     def load_history(self) -> None:
         self.hist.clear()
-        rows = self.ctx.repo.list_searches(20)
+        rows = self.ctx.repo.list_searches(20, project_id=self.target.project_id)
         self.hist_empty.setVisible(not rows)
         self.hist.setVisible(bool(rows))
         for r in rows:
@@ -302,7 +367,8 @@ class SearchPage(Page):
         self.pause_btn.setVisible(running)
         self.cancel_btn.setVisible(running)
         self.run_btn.setVisible(not running)
-        for w in (self.niches, self.cities, self.max_per, self.min_rating, self.headless, self.skip_no_phone):
+        for w in (self.niches, self.cities, self.max_per, self.min_rating, self.headless, self.skip_no_phone,
+                  self.target):
             w.setEnabled(not running)
         if st == "paused":
             self.pause_btn.setText("Resume")
@@ -319,6 +385,11 @@ class SearchPage(Page):
         if not self._engine_ok and scraper_factory is None:
             self.ctx.toast("The search engine isn't installed in this build.", "warning")
             return False
+        project_id = self._ensure_project()
+        if project_id is None:
+            return False
+        self._run_project = project_id
+        self.ctx.set_setting("search.project_id", project_id)
         self.ctx.set_setting("search.max_per_query", self.max_per.value())
         self.ctx.set_setting("search.headless", int(self.headless.isChecked()))
         self.ctx.set_setting("search.skip_no_phone", int(self.skip_no_phone.isChecked()))
@@ -339,7 +410,8 @@ class SearchPage(Page):
             self.ctx.repo, niches, cities, headless=self.headless.isChecked(),
             max_per_query=self.max_per.value() or None,
             min_rating=self.min_rating.value() or None, skip_no_phone=self.skip_no_phone.isChecked(),
-            default_cc=self.ctx.country_code, score_threshold=thr, scraper_factory=scraper_factory)
+            default_cc=self.ctx.country_code, score_threshold=thr, scraper_factory=scraper_factory,
+            project_id=project_id)
         w.log.connect(self._on_log)
         w.progress.connect(self._on_progress)
         w.lead.connect(self._on_lead)
@@ -452,8 +524,11 @@ class SearchPage(Page):
             self.ring.set_value(1.0, "Done")
             n = self.stats["new"]
             self.phase.setText(f"Finished {res.get('queries', 0)} searches. {n:,} new leads saved.")
+            pid = getattr(self, "_run_project", None)
             self.ctx.toast(f"Search finished: {n:,} new lead{'s' if n != 1 else ''}", "success",
-                           action=("View leads", lambda: self.ctx.navigate("leads")) if n else None, timeout=8000)
+                           action=("View leads", lambda: pa.open_project(self.ctx, pid) if pid else
+                                   self.ctx.navigate("leads")) if n else None, timeout=8000)
+            self.ctx.projects_changed()
 
     def _on_error(self, msg: str) -> None:
         self._set_state("error")

@@ -114,11 +114,11 @@ def test_page_registry_and_planned_placeholders(qapp, ctx):
     win = MainWindow(ctx)
     try:
         nav = win.sidebar.buttons()
-        assert {"dashboard", "search", "leads", "settings"} <= set(nav)
+        assert {"dashboard", "projects", "search", "leads", "settings"} <= set(nav)
         assert not nav["outreach"].isEnabled() and not nav["campaigns"].isEnabled()
         assert win.navigate("outreach") is False
-        assert win.shortcut_keys()[:3] == ["dashboard", "search", "leads"]
-        win._nav_index(3)
+        assert win.shortcut_keys()[:4] == ["dashboard", "projects", "search", "leads"]
+        win._nav_index(4)
         assert win.current_key == "leads"
     finally:
         win.close()
@@ -283,7 +283,7 @@ def test_fresh_install_shows_wizard_then_main_window(qapp, repo):
     wiz._show(2)
     wiz.cc.setText("44")
     wiz._pick_theme("light")
-    wiz._show(5)
+    wiz._show(6)
     wiz.next()
     pump(50)
     assert state["window"] is not None
@@ -423,6 +423,7 @@ def test_search_page_runs_scraper_worker(qapp, ctx, repo):
     from leadgen.ui.pages.search import SearchPage, estimate
 
     assert estimate(2, 3, 10)[0] == 6
+    repo.create_project("Dental")
     page = SearchPage(ctx)
     assert not page.run_btn.isEnabled()
     page.niches.add("Dentist")

@@ -14,7 +14,8 @@ from .. import icons, theme
 from ..widgets import Illustration, button, label
 from ..widgets.sidebar import LogoMark
 
-STEPS = ("Welcome", "About you", "Region", "Appearance", "Chrome", "Done")
+STEPS = ("Welcome", "About you", "Region", "First project", "Appearance", "Chrome", "Done")
+DEFAULT_PROJECT = "My first project"
 
 
 def first_run_needed(repo) -> bool:
@@ -278,6 +279,22 @@ class Wizard(QWidget):
         l2.addLayout(quick)
         l2.addStretch(1)
 
+        _, lp = self._page("Create your first project", "A project keeps the leads for one client or niche "
+                           "together. You can add more later and switch between them from the top bar.")
+        lp.addWidget(label("Project name", "caption"))
+        self.project_name = QLineEdit(DEFAULT_PROJECT)
+        self.project_name.setPlaceholderText("e.g. Restaurants for Spice Route")
+        self.project_name.setMaximumWidth(420)
+        self.project_name.textChanged.connect(lambda *_: self._validate())
+        lp.addWidget(self.project_name)
+        lp.addSpacing(6)
+        lp.addWidget(label("Client (optional)", "caption"))
+        self.project_client = QLineEdit()
+        self.project_client.setPlaceholderText("Who are you finding leads for?")
+        self.project_client.setMaximumWidth(420)
+        lp.addWidget(self.project_client)
+        lp.addStretch(1)
+
         _, l3 = self._page("Pick a look", "Match Windows switches between light and dark with your system.")
         cards = QHBoxLayout()
         cards.setSpacing(16)
@@ -352,6 +369,8 @@ class Wizard(QWidget):
             ok = bool(self.name.text().strip())
         elif self.index == 2:
             ok = bool(re.fullmatch(r"\d{1,4}", self.cc.text().strip()))
+        elif self.index == 3:
+            ok = bool(self.project_name.text().strip())
         self.next_btn.setEnabled(ok)
 
     def _show(self, i: int) -> None:
@@ -364,7 +383,10 @@ class Wizard(QWidget):
         self._validate()
         if i == 1:
             self.name.setFocus()
-        if i == 4 and self.chrome_ok is None:
+        if i == 3:
+            self.project_name.setFocus()
+            self.project_name.selectAll()
+        if i == 5 and self.chrome_ok is None:
             self.run_chrome_check()
 
     def back(self) -> None:
@@ -377,9 +399,32 @@ class Wizard(QWidget):
         else:
             self.finish()
 
+    def _create_first_project(self) -> int | None:
+        """Create the project named in the wizard and make it active. An existing project of that name is reused."""
+        repo = self.ctx.repo
+        name = self.project_name.text().strip() or DEFAULT_PROJECT
+        try:
+            pid = repo.create_project(name, self.project_client.text().strip())
+        except ValueError:
+            existing = [p for p in repo.list_projects(include_archived=True) if p["name"].lower() == name.lower()]
+            if not existing:
+                return None
+            pid = int(existing[0]["id"])
+            if existing[0]["status"] != "active":
+                repo.unarchive_project(pid)
+        self.ctx.set_active_project(pid)
+        return pid
+
     def finish(self) -> None:
-        self.ctx.set_setting("user_name", self.name.text().strip())
+        name = self.name.text().strip()
+        self.ctx.set_setting("user_name", name)
         self.ctx.set_setting("signature", self.signature.toPlainText())
+        # keys used by outreach templates ({my_name} / {my_signature}); never overwrite a value the user already set
+        if not self.ctx.setting("my_name"):
+            self.ctx.set_setting("my_name", name)
+        if not self.ctx.setting("my_signature"):
+            self.ctx.set_setting("my_signature", self.signature.toPlainText())
+        self._create_first_project()
         self.ctx.set_setting("default_country_code", re.sub(r"\D", "", self.cc.text()) or "91")
         self.ctx.set_setting("theme", self._theme)
         self.ctx.set_setting("first_run_done", "1")

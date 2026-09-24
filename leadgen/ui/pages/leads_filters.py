@@ -244,9 +244,10 @@ class RatingPill(FilterPill):
 class FilterBar(QWidget):
     changed = Signal(dict)
 
-    def __init__(self, repo) -> None:
+    def __init__(self, repo, project_id=None) -> None:
         super().__init__()
         self.repo = repo
+        self._project_id = project_id or (lambda: None)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(6)
@@ -271,7 +272,7 @@ class FilterBar(QWidget):
 
     def _distinct(self, col: str) -> list[str]:
         try:
-            return self.repo.distinct_values(col)
+            return self.repo.distinct_values(col, project_id=self._project_id())
         except Exception:
             return []
 

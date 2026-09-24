@@ -12,8 +12,11 @@ WORDS = ["Sunrise", "Lotus", "Royal", "Green", "Urban", "Classic", "Star", "Gold
          "Silver", "Modern", "Shree", "Om", "Elite", "Fresh", "Bright", "Nova"]
 
 
-def populate(repo, n: int, seed: int = 7, days: int = 120) -> int:
-    """Bulk-insert n synthetic leads (fast path, bypasses upsert). Returns rows inserted."""
+def populate(repo, n: int, seed: int = 7, days: int = 120, project_id=None) -> int:
+    """Bulk-insert n synthetic leads (fast path, bypasses upsert). Returns rows inserted.
+
+    ``project_id`` may be an id or a list of ids (leads are spread across them); None leaves project_id NULL.
+    """
     rnd = random.Random(seed)
     now = datetime.now(timezone.utc)
     rows = []
@@ -37,9 +40,10 @@ def populate(repo, n: int, seed: int = 7, days: int = 120) -> int:
             f"hello@{rnd.choice(WORDS).lower()}{i}.in" if rnd.random() < 0.2 else "", site, "",
             f"{rnd.randint(1, 300)}, {rnd.choice(WORDS)} Road, {city}", city, niche, rating, reviews, score, pipeline,
             status, tags, "", "maps", "", ts, ts, None,
+            (project_id if not isinstance(project_id, (list, tuple)) else rnd.choice(project_id)),
         ))
     cols = ("place_url, name, phone, phone_norm, email, website, instagram, address, city, niche, rating, reviews, "
-            "score, pipeline, status, tags, notes, source, consent, created_at, updated_at, last_contacted")
+            "score, pipeline, status, tags, notes, source, consent, created_at, updated_at, last_contacted, project_id")
     with repo.db.transaction() as c:
-        c.executemany(f"INSERT OR IGNORE INTO leads({cols}) VALUES ({', '.join('?' * 22)})", rows)
+        c.executemany(f"INSERT OR IGNORE INTO leads({cols}) VALUES ({', '.join('?' * 23)})", rows)
     return n

@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QStackedWidget, 
 
 from .. import fmt, icons, theme
 from ..widgets.base import ElidedLabel, LayoutButton
+from ..widgets.project import ALL_PROJECTS, ProjectChip
 from ..widgets import (
     AreaChart, BarList, Card, EmptyState, FunnelChart, Segmented, Skeleton, StatCard, button, label,
 )
@@ -20,32 +21,40 @@ PIPE_ORDER = ("New", "Contacted", "Replied", "Won", "Lost")
 # ---------------------------------------------------------------------------
 # Data (runs on a worker thread; read-only SQL on that thread's own connection)
 # ---------------------------------------------------------------------------
-def _series(conn, where: str, days: int, params: tuple = ()) -> list[int]:
+def _series(conn, where: str, days: int, params: tuple = (), pid: int | None = None) -> list[int]:
+    proj, pp = (" AND project_id = ?", (int(pid),)) if pid is not None else ("", ())
     rows = conn.execute(
         f"SELECT substr(created_at,1,10) d, COUNT(*) n FROM leads WHERE created_at >= date('now', ?) "
-        f"{('AND ' + where) if where else ''} GROUP BY d", (f"-{days - 1} days", *params)).fetchall()
+        f"{('AND ' + where) if where else ''}{proj} GROUP BY d", (f"-{days - 1} days", *params, *pp)).fetchall()
     m = {r[0]: r[1] for r in rows}
     today = datetime.utcnow().date()
     return [m.get((today - timedelta(days=days - 1 - i)).isoformat(), 0) for i in range(days)]
 
 
-def dashboard_data(repo) -> dict[str, Any]:
-    st = repo.stats()
+def dashboard_data(repo, project_id: int | None = None) -> dict[str, Any]:
+    """Everything the dashboard shows, scoped to ``project_id`` (None = all projects)."""
+    pid = None if project_id is None else int(project_id)
+    st = repo.stats(pid)
     conn = repo.db.conn()
-    one = lambda sql, *p: conn.execute(sql, p).fetchone()[0]  # noqa: E731
+    pa = " AND {t}project_id = ?" if pid is not None else ""   # appended to a WHERE that already exists
+    pp = (pid,) if pid is not None else ()
+
+    def one(sql: str, *p) -> Any:
+        return conn.execute(sql.replace("{P}", pa.format(t="")), (*p, *pp)).fetchone()[0]
+
     total = st["total"]
     new_prev = one("SELECT COUNT(*) FROM leads WHERE created_at >= datetime('now','-14 days') "
-                   "AND created_at < datetime('now','-7 days')")
+                   "AND created_at < datetime('now','-7 days'){P}")
     high = st["by_score"].get("High", 0)
-    high_7 = one("SELECT COUNT(*) FROM leads WHERE score='High' AND created_at >= datetime('now','-7 days')")
+    high_7 = one("SELECT COUNT(*) FROM leads WHERE score='High' AND created_at >= datetime('now','-7 days'){P}")
     high_prev = one("SELECT COUNT(*) FROM leads WHERE score='High' AND created_at >= datetime('now','-14 days') "
-                    "AND created_at < datetime('now','-7 days')")
+                    "AND created_at < datetime('now','-7 days'){P}")
     replied = st["by_pipeline"].get("Replied", 0) + st["by_pipeline"].get("Won", 0)
     rep_7 = one("SELECT COUNT(*) FROM leads WHERE pipeline IN ('Replied','Won') "
-                "AND updated_at >= datetime('now','-7 days')")
+                "AND updated_at >= datetime('now','-7 days'){P}")
     rep_prev = one("SELECT COUNT(*) FROM leads WHERE pipeline IN ('Replied','Won') "
-                   "AND updated_at >= datetime('now','-14 days') AND updated_at < datetime('now','-7 days')")
-    daily_new = _series(conn, "", 14)
+                   "AND updated_at >= datetime('now','-14 days') AND updated_at < datetime('now','-7 days'){P}")
+    daily_new = _series(conn, "", 14, pid=pid)
     base = total - sum(daily_new)
     cum, acc = [], base
     for v in daily_new:
@@ -53,18 +62,19 @@ def dashboard_data(repo) -> dict[str, Any]:
         cum.append(acc)
     # leads-over-time in three granularities
     today = datetime.utcnow().date()
-    d30 = _series(conn, "", 30)
+    d30 = _series(conn, "", 30, pid=pid)
     over = {
         "30d": [((today - timedelta(days=29 - i)).strftime("%d %b").lstrip("0"), v) for i, v in enumerate(d30)],
     }
-    d91 = _series(conn, "", 91)
+    d91 = _series(conn, "", 91, pid=pid)
     weeks = []
     for w in range(13):
         start = today - timedelta(days=90 - w * 7)
         weeks.append((start.strftime("%d %b").lstrip("0"), sum(d91[w * 7:(w + 1) * 7])))
     over["90d"] = weeks
     rows = conn.execute("SELECT substr(created_at,1,7) m, COUNT(*) n FROM leads "
-                        "WHERE created_at >= date('now','start of month','-11 months') GROUP BY m").fetchall()
+                        f"WHERE created_at >= date('now','start of month','-11 months'){pa.format(t='')} GROUP BY m",
+                        pp).fetchall()
     mm = {r[0]: r[1] for r in rows}
     months = []
     y, m = today.year, today.month
@@ -74,27 +84,28 @@ def dashboard_data(repo) -> dict[str, Any]:
     over["12m"] = months
     # activity feed: explicit activity + searches + import batches
     feed: list[dict[str, Any]] = []
-    for r in conn.execute("SELECT a.ts, a.kind, a.detail, l.name FROM activity a LEFT JOIN leads l ON l.id=a.lead_id "
-                          "ORDER BY a.ts DESC LIMIT 8"):
+    for r in conn.execute("SELECT a.ts, a.kind, a.detail, l.name FROM activity a JOIN leads l ON l.id=a.lead_id "
+                          f"WHERE 1=1{pa.format(t='l.')} ORDER BY a.ts DESC LIMIT 8", pp):
         feed.append({"ts": r[0], "icon": "activity", "role": "info",
                      "text": f"{r[3] or 'A lead'}: {r[2] or r[1]}"})
     for r in conn.execute("SELECT started_at, niche, city, new_count, found, status FROM searches "
-                          "ORDER BY id DESC LIMIT 6"):
+                          f"WHERE 1=1{pa.format(t='')} ORDER BY id DESC LIMIT 6", pp):
         feed.append({"ts": r[0], "icon": "search", "role": "accent",
                      "text": f"Searched {r[1]} in {r[2]}: {r[3]} new of {r[4]} found"})
     for r in conn.execute("SELECT substr(created_at,1,10) d, source, COUNT(*) n, MAX(created_at) t FROM leads "
-                          "GROUP BY d, source ORDER BY d DESC LIMIT 8"):
+                          f"WHERE 1=1{pa.format(t='')} GROUP BY d, source ORDER BY d DESC LIMIT 8", pp):
         src = {"maps": "Google Maps", "csv": "a CSV import", "xlsx": "an Excel import"}.get(r[1] or "", r[1] or "manual entry")
         feed.append({"ts": r[3], "icon": "users", "role": "success",
                      "text": f"{r[2]:,} lead{'s' if r[2] != 1 else ''} added from {src}"})
     feed.sort(key=lambda f: f["ts"] or "", reverse=True)
     return {
+        "project_id": pid,
         "total": total, "new_7d": st["new_7d"], "new_prev": new_prev, "high": high, "high_7": high_7,
         "high_prev": high_prev, "replied": replied, "rep_7": rep_7, "rep_prev": rep_prev,
         "spark_total": cum, "spark_new": daily_new,
-        "spark_high": _series(conn, "score = 'High'", 14),
+        "spark_high": _series(conn, "score = 'High'", 14, pid=pid),
         "by_pipeline": st["by_pipeline"], "top_cities": st["top_cities"][:5], "over": over, "feed": feed[:7],
-        "suppressed": one("SELECT COUNT(*) FROM suppression"),
+        "suppressed": conn.execute("SELECT COUNT(*) FROM suppression").fetchone()[0],
     }
 
 
@@ -168,6 +179,9 @@ class DashboardPage(Page):
         imp.clicked.connect(lambda: ctx.navigate("leads", action="import"))
         find = button("Find leads", "search", "primary")
         find.clicked.connect(lambda: ctx.navigate("search"))
+        self.scope_chip = ProjectChip(ALL_PROJECTS, None)
+        self.header_actions.addWidget(self.scope_chip, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.header_actions.addSpacing(6)
         self.header_actions.addWidget(imp)
         self.header_actions.addWidget(find)
         self.header_buttons = (imp, find)
@@ -185,7 +199,16 @@ class DashboardPage(Page):
             secondary=("Import a spreadsheet", lambda: ctx.navigate("leads", action="import")), action_icon="search")
         self.views.addWidget(self.empty)
         ctx.leadsChanged.connect(self._mark_dirty)
+        ctx.projectsChanged.connect(self._mark_dirty)
+        ctx.activeProjectChanged.connect(lambda *_: self._mark_dirty())
+        self._sync_scope()
         self._greet()
+
+    def _sync_scope(self) -> None:
+        pr = self.ctx.active_project()
+        self.scope_chip.set(pr["name"] if pr else ALL_PROJECTS, pr["color"] if pr else None)
+        name = pr["name"] if pr else None
+        self.empty.title.setText(f"No leads in {name} yet" if name else "Find your first leads")
 
     def _greet(self) -> None:
         name = (self.ctx.setting("user_name", "") or "").split()
@@ -292,12 +315,15 @@ class DashboardPage(Page):
 
     def refresh(self) -> None:
         if self._loading:
+            self._dirty = True   # scope changed mid-load: reload once this one lands
             return
         self._loading = True
         self._dirty = False
-        if self._data is None:
+        self._sync_scope()
+        pid = self.ctx.active_project_id
+        if self._data is None or self._data.get("project_id") != pid:
             self.views.setCurrentIndex(0)
-        self.ctx.run(dashboard_data, self.ctx.repo, on_result=self._apply, on_error=self._failed)
+        self.ctx.run(dashboard_data, self.ctx.repo, pid, on_result=self._apply, on_error=self._failed)
 
     def _failed(self, msg: str) -> None:
         self._loading = False
@@ -305,6 +331,9 @@ class DashboardPage(Page):
 
     def _apply(self, d: dict[str, Any]) -> None:
         self._loading = False
+        if self._dirty and self.isVisible():   # a newer scope is waiting; skip painting stale numbers
+            self.refresh()
+            return
         self._data = d
         if not d["total"]:
             self.views.setCurrentWidget(self.empty)

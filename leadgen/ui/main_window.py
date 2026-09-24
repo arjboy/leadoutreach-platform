@@ -50,6 +50,7 @@ class MainWindow(QMainWindow):
         rl.setContentsMargins(0, 0, 0, 0)
         rl.setSpacing(0)
         self.topbar = TopBar()
+        self.topbar.attach_projects(ctx)
         rl.addWidget(self.topbar)
         self.content = QWidget()
         self.content.setObjectName("PageHost")
@@ -178,14 +179,38 @@ class MainWindow(QMainWindow):
             Command("Switch to dark theme", "Appearance", "moon", lambda: self.set_theme_mode("dark")),
             Command("Switch to light theme", "Appearance", "sun", lambda: self.set_theme_mode("light")),
             Command("Match Windows theme", "Appearance", "monitor", lambda: self.set_theme_mode("system")),
+            Command("Switch project…", "Projects", "layers", self.switch_project_dialog, "", "change active"),
+            Command("New project…", "Projects", "plus", lambda: self.new_project(), "", "create"),
             Command("Toggle sidebar", "Appearance", "panel-left", self.sidebar.toggle),
             Command("Back up database now", "Data", "archive",
                     lambda: self.navigate("settings", {"action": "backup"}), "", "backup"),
         ]
+        try:
+            for pr in self.ctx.repo.list_projects()[:12]:
+                cmds.append(Command(f"Switch to {pr['name']}", "Projects", "folder",
+                                    lambda pid=pr["id"]: self.ctx.set_active_project(pid), "", "project"))
+        except Exception:
+            pass
         page = self.current_page()
         if page is not None and hasattr(page, "commands"):
             cmds += page.commands()
         return cmds
+
+    # ---- projects ----------------------------------------------------------------
+    def switch_project_dialog(self) -> None:
+        from .project_dialogs import ALL, ProjectPickerDialog
+
+        ok, pid = ProjectPickerDialog.ask(self, self.ctx, "Switch project",
+                                          "Every page follows the project you pick.", "Switch",
+                                          preselect=self.ctx.active_project_id, allow_all=True, allow_new=False,
+                                          icon="layers")
+        if ok:
+            self.ctx.set_active_project(None if pid == ALL else pid)
+
+    def new_project(self, activate: bool = True) -> int | None:
+        from . import project_actions
+
+        return project_actions.new_project(self.ctx, self, activate=activate)
 
     def open_palette(self) -> None:
         self.palette.set_commands(self.commands())

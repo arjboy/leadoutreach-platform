@@ -83,8 +83,9 @@ class TopBar(QWidget):
         lay = QHBoxLayout(self)
         lay.setContentsMargins(24, 0, 16, 0)
         lay.setSpacing(8)
-        self.crumb_root = label("Workspace", "faint")
-        self.crumb_root.setStyleSheet("font-size: 13px;")
+        from .project import ProjectSwitcher
+
+        self.crumb_root = ProjectSwitcher()   # "Restaurants > Leads": the project is the workspace
         sep = QLabel()
         sep.setPixmap(icons.pixmap("chevron-right", "text_faint", 14))
         theme.on_change(lambda *_: sep.setPixmap(icons.pixmap("chevron-right", "text_faint", 14)), sep)
@@ -134,6 +135,13 @@ class TopBar(QWidget):
         self.user.setToolTip("Profile and settings")
         lay.addWidget(self.user)
         self.set_theme_mode("system")
+
+    @property
+    def project_switcher(self):
+        return self.crumb_root
+
+    def attach_projects(self, ctx) -> None:
+        self.crumb_root.attach(ctx)
 
     def set_title(self, title: str) -> None:
         self.crumb.setText(title)

@@ -14,10 +14,12 @@ from PySide6.QtWidgets import (
 from ... import paths
 from ...db.repo import PIPELINES, SCORES
 from ...services import exporter, importer
-from .. import registry, theme
+from .. import project_actions as pa, registry, theme
+from ..project_dialogs import ALL, ProjectPickerDialog
 from ..widgets import (
     ConfirmDialog, EmptyState, PromptDialog, Skeleton, apply_shadow, button, label,
 )
+from ..widgets.project import ALL_PROJECTS, ProjectChip
 from ..widgets.base import popup_menu
 from ..widgets.command_palette import Command
 from ..widgets.topbar import SearchField
@@ -51,17 +53,20 @@ def _bulk_suppress(repo, ids: list[int]) -> int:
     return n
 
 
-def _export(repo, path: str, filters: dict[str, Any] | None, ids: list[int] | None) -> int:
+def _export(repo, path: str, filters: dict[str, Any] | None, ids: list[int] | None,
+            project_id: int | None = None) -> int:
     rows = None
     if ids is not None:
         got = fetch_rows(repo, ids)
         rows = [got[i] for i in ids if i in got]
     fn = exporter.export_xlsx if path.lower().endswith(".xlsx") else exporter.export_csv
-    return fn(path, rows=rows, repo=repo if rows is None else None, filters=filters if rows is None else None)
+    return fn(path, rows=rows, repo=repo if rows is None else None, filters=filters if rows is None else None,
+              project_id=project_id if rows is None else None)
 
 
-def _import(repo, path: str, cc: str) -> dict[str, int]:
-    return (importer.import_xlsx if path.lower().endswith((".xlsx", ".xlsm")) else importer.import_csv)(path, repo, cc)
+def _import(repo, path: str, cc: str, project_id: int | None = None) -> dict[str, int]:
+    fn = importer.import_xlsx if path.lower().endswith((".xlsx", ".xlsm")) else importer.import_csv
+    return fn(path, repo, cc, project_id=project_id)
 
 
 class BulkBar(QFrame):
@@ -97,6 +102,11 @@ class BulkBar(QFrame):
         lay.addWidget(menu_btn("Tags", "tag", [("Add a tag…", page.bulk_add_tag_prompt),
                                                ("Remove a tag…", page.bulk_remove_tag_prompt)]))
         self._labelled = []
+        proj = menu_btn("Project", "folder", [("Move to project…", page.bulk_move_dialog),
+                                              ("Copy to project…", page.bulk_copy_dialog)])
+        proj.setToolTip("Move or copy the selected leads to another project")
+        lay.addWidget(proj)
+        self._labelled.append((proj, "Project"))
         for text, icon, fn, tip in (
             ("Outreach", "send", page.request_queue, "Add to the outreach queue"),
             ("Do not contact", "ban", page.bulk_suppress, "Add to the do-not-contact list"),
@@ -167,6 +177,9 @@ class LeadsPage(Page):
         exp.clicked.connect(self.export_dialog)
         find = button("Find leads", "search", "primary")
         find.clicked.connect(lambda: ctx.navigate("search"))
+        self.scope_chip = ProjectChip(ALL_PROJECTS, None)
+        self.header_actions.addWidget(self.scope_chip, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.header_actions.addSpacing(6)
         for b in (imp, exp, find):
             self.header_actions.addWidget(b)
 
@@ -187,7 +200,7 @@ class LeadsPage(Page):
         self.search.setMaximumWidth(300)
         self.search.textChanged.connect(self._on_text)
         tb.addWidget(self.search)
-        self.filters = FilterBar(ctx.repo)
+        self.filters = FilterBar(ctx.repo, project_id=lambda: ctx.active_project_id)
         self.filters.changed.connect(self._apply_filters)
         # pills scroll sideways instead of forcing a wider window when many filters are active
         pill_scroll = QScrollArea()
@@ -263,10 +276,27 @@ class LeadsPage(Page):
         self.model.checkedChanged.connect(self._on_checked)
         self.model.modelReset.connect(self._on_checked_reset)
         ctx.leadsChanged.connect(self._on_external_change)
+        ctx.activeProjectChanged.connect(self._on_project_changed)
+        ctx.projectsChanged.connect(self._sync_project)
         self._restore_columns()
         self.view.horizontalHeader().sectionResized.connect(lambda *_: self._save_cols.start())
         self._build_views()
+        self._sync_project()
         self.model.refresh()
+
+    # ---- project scope ---------------------------------------------------------------
+    def _sync_project(self) -> None:
+        """Header chip, Project column (only in All projects) and empty-state copy follow the active project."""
+        pr = self.ctx.active_project()
+        self.scope_chip.set(pr["name"] if pr else ALL_PROJECTS, pr["color"] if pr else None)
+        self.no_leads.title.setText(f"No leads in {pr['name']} yet" if pr else "No leads yet")
+        self.view.setColumnHidden(COL_INDEX["project"], pr is not None)
+        self._project_name = pr["name"] if pr else None
+
+    def _on_project_changed(self, _pid) -> None:
+        self._sync_project()
+        self.model.checked.clear()
+        self._build_views()
 
     # ---- state / columns -------------------------------------------------------
     def _restore_columns(self) -> None:
@@ -278,12 +308,14 @@ class LeadsPage(Page):
             hh.resizeSection(i, int(widths.get(c.key, c.width)))
             self.view.setColumnHidden(i, c.key in hidden and c.key != "sel")
         hh.setSectionResizeMode(0, hh.ResizeMode.Fixed)
+        if hasattr(self, "_project_name"):
+            self.view.setColumnHidden(COL_INDEX["project"], self._project_name is not None)
         self._build_col_menu()
 
     def _build_col_menu(self) -> None:
         self.col_menu.clear()
         for i, c in enumerate(COLUMNS):
-            if c.key in ("sel", "name"):
+            if c.key in ("sel", "name", "project"):
                 continue
             a = QAction(c.title, self.col_menu)
             a.setCheckable(True)
@@ -417,7 +449,8 @@ class LeadsPage(Page):
         for w in (self.views_bar, self.toolbar, self.count_label, self.hint_label):
             w.setVisible(not workspace_empty)
         self.count_label.setText(f"{n:,} lead{'s' if n != 1 else ''}" + (" match these filters" if filtered else ""))
-        self.subtitle_label.setText(f"{n:,} matching" if filtered else f"{n:,} in your workspace")
+        where = getattr(self, "_project_name", None) or "all projects"
+        self.subtitle_label.setText(f"{n:,} matching" if filtered else f"{n:,} in {where}")
         self.subtitle_label.setVisible(not workspace_empty)
         self._on_checked(len(self.model.checked))
 
@@ -590,6 +623,44 @@ class LeadsPage(Page):
         self.ctx.run(_bulk_delete, self.ctx.repo, ids,
                      on_result=lambda n: self._after_bulk(f"Deleted {n:,} lead{'s' if n != 1 else ''}"))
 
+    # ---- move / copy to another project ----------------------------------------------------
+    def bulk_move_dialog(self) -> None:
+        self._transfer_dialog(copy=False)
+
+    def bulk_copy_dialog(self) -> None:
+        self._transfer_dialog(copy=True)
+
+    def _transfer_dialog(self, copy: bool, ids: list[int] | None = None) -> None:
+        ids = ids or self._selected()
+        if not ids:
+            return
+        cur = self.ctx.active_project_id
+        n = len(ids)
+        verb = "Copy" if copy else "Move"
+        body = (f"{n:,} lead{'s' if n != 1 else ''} will be copied. Copies start as New in the other project."
+                if copy else f"{n:,} lead{'s' if n != 1 else ''} will move. Leads that already exist in the "
+                "destination are merged into the existing ones.")
+        ok, pid = ProjectPickerDialog.ask(self, self.ctx, f"{verb} to project", body, verb,
+                                          exclude=[cur] if cur is not None else [],
+                                          icon="copy" if copy else "folder")
+        if ok and pid not in (None, ALL):
+            self.transfer(ids, int(pid), copy)
+
+    def transfer(self, ids: list[int], project_id: int, copy: bool = False) -> None:
+        target = self.ctx.repo.get_project(project_id)
+        if target is None or not ids:
+            return
+        fn = self.ctx.repo.copy_leads if copy else self.ctx.repo.move_leads
+        name = target["name"]
+
+        def done(res: dict[str, int]) -> None:
+            msg = pa.describe_copy(res, name) if copy else pa.describe_move(res, name)
+            self._after_bulk(msg)
+            self.ctx.projects_changed()
+        self.ctx.run(fn, list(ids), int(project_id), on_result=done,
+                     on_error=lambda m: self.ctx.toast(f"Could not {'copy' if copy else 'move'} leads: {m}",
+                                                       "danger", timeout=8000))
+
     def request_queue(self) -> None:
         ids = self._selected()
         if not ids:
@@ -604,28 +675,43 @@ class LeadsPage(Page):
     def import_dialog(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Import leads", str(Path.home()),
                                               "Spreadsheets (*.csv *.xlsx);;CSV (*.csv);;Excel (*.xlsx)")
-        if path:
-            self.import_file(path)
+        if not path:
+            return
+        ok, pid = ProjectPickerDialog.ask(
+            self, self.ctx, "Import into which project?",
+            f"Leads from {Path(path).name} are added to the project you choose. Duplicates within it are skipped.",
+            "Import", preselect=self.ctx.active_project_id, icon="upload")
+        if ok and pid not in (None, ALL):
+            self.import_file(path, project_id=int(pid))
 
-    def import_file(self, path: str) -> None:
+    def import_file(self, path: str, project_id: int | None = None) -> None:
+        pid = project_id if project_id is not None else self.ctx.active_project_id
+        target = self.ctx.repo.get_project(pid) if pid is not None else None
         self.ctx.toast(f"Importing {Path(path).name}…", "info", timeout=2000)
 
         def done(c: dict[str, int]) -> None:
             self.model.refresh()
             self.ctx.leadsChanged.emit()
+            self.ctx.projects_changed()
             extra = []
             if c.get("duplicate"):
                 extra.append(f"{c['duplicate']:,} duplicates skipped")
             if c.get("invalid"):
                 extra.append(f"{c['invalid']:,} rows without a name or valid phone")
-            self.ctx.toast(f"Imported {c.get('added', 0):,} leads" + (f". {', '.join(extra)}." if extra else "."),
-                           "success", timeout=6000)
-        self.ctx.run(_import, self.ctx.repo, path, self.ctx.country_code, on_result=done,
+            into = f" into {target['name']}" if target else ""
+            switch = None
+            if target is not None and target["id"] != self.ctx.active_project_id and c.get("added"):
+                switch = ("Open project", lambda: pa.open_project(self.ctx, int(target["id"])))
+            self.ctx.toast(f"Imported {c.get('added', 0):,} leads{into}" + (f". {', '.join(extra)}." if extra else "."),
+                           "success", action=switch, timeout=6000)
+        self.ctx.run(_import, self.ctx.repo, path, self.ctx.country_code, pid, on_result=done,
                      on_error=lambda m: self.ctx.toast(f"Import failed: {m}", "danger", timeout=8000))
 
     def _default_export_path(self, suffix: str = "") -> str:
         stamp = datetime.now().strftime("%Y%m%d-%H%M")
-        return str(paths.exports_dir() / f"leads{suffix}-{stamp}.csv")
+        proj = getattr(self, "_project_name", None)
+        slug = "".join(ch if ch.isalnum() else "-" for ch in proj).strip("-").lower()[:30] if proj else ""
+        return str(paths.exports_dir() / f"leads{'-' + slug if slug else ''}{suffix}-{stamp}.csv")
 
     def export_dialog(self) -> None:
         path, _ = QFileDialog.getSaveFileName(self, "Export leads", self._default_export_path(),
@@ -648,7 +734,7 @@ class LeadsPage(Page):
             self.ctx.toast(f"Exported {n:,} leads to {Path(path).name}", "success",
                            action=("Show file", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(folder))),
                            timeout=7000)
-        self.ctx.run(_export, self.ctx.repo, path, filters, ids, on_result=done,
+        self.ctx.run(_export, self.ctx.repo, path, filters, ids, self.ctx.active_project_id, on_result=done,
                      on_error=lambda m: self.ctx.toast(f"Export failed: {m}", "danger", timeout=8000))
 
     def export_lead_data(self, lead_id: int) -> None:

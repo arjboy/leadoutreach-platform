@@ -33,7 +33,7 @@ def _pin(p: QPainter, cx: float, tip_y: float, size: float, role: str, outline: 
 
 
 class Illustration(QWidget):
-    KINDS = ("map", "table", "search", "shield", "engine", "history")
+    KINDS = ("map", "table", "search", "shield", "engine", "history", "projects")
 
     def __init__(self, kind: str = "map", parent=None) -> None:
         super().__init__(parent)
@@ -138,6 +138,26 @@ class Illustration(QWidget):
         p.setPen(QPen(theme.c("warning"), 3.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         p.drawLine(QPointF(cx, cy - 12), QPointF(cx, cy + 2))
         p.drawPoint(QPointF(cx, cy + 10))
+
+    def _draw_projects(self, p: QPainter, w: int, h: int) -> None:
+        """Three stacked project cards, each with its own colour bar."""
+        cols = ("info", "success", "accent")
+        for i, role in enumerate(cols):
+            tile = QRectF(30 + i * 14, 20 + (2 - i) * 12, w - 88, 50)
+            self._tile(p, tile, 10)
+            clip = QPainterPath()
+            clip.addRoundedRect(tile, 10, 10)
+            p.save()
+            p.setClipPath(clip)
+            p.fillRect(QRectF(tile.left(), tile.top(), tile.width(), 5), theme.c(role))
+            p.restore()
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(theme.c(role, 0.2))
+            p.drawRoundedRect(QRectF(tile.left() + 10, tile.top() + 14, 22, 22), 6, 6)
+            p.setBrush(theme.c("skeleton_hi") if i < 2 else theme.c("border_strong"))
+            p.drawRoundedRect(QRectF(tile.left() + 40, tile.top() + 17, 44 - i * 4, 7), 3.5, 3.5)
+            p.setBrush(theme.c("skeleton"))
+            p.drawRoundedRect(QRectF(tile.left() + 40, tile.top() + 29, 26, 6), 3, 3)
 
     def _draw_history(self, p: QPainter, w: int, h: int) -> None:
         cx, cy = w / 2, h / 2 + 4

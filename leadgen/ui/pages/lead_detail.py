@@ -14,6 +14,7 @@ from ...services.phone import display_phone, wa_link
 from .. import fmt, icons, theme
 from ..widgets import Badge, TagInput, button, divider, label
 from ..widgets.base import LayoutButton
+from ..widgets.project import ProjectChip
 
 
 class _ContactRow(LayoutButton):
@@ -94,6 +95,12 @@ class LeadDetail(QWidget):
         if where:
             meta.addWidget(label(where, "muted"))
         meta.addStretch(1)
+        pr = ctx.repo.get_project(lead["project_id"]) if lead.get("project_id") else None
+        self.project_chip = None
+        if pr is not None:
+            self.project_chip = ProjectChip(pr["name"], pr["color"], max_width=220)
+            self.project_chip.setToolTip(f"Project: {pr['name']}")
+            meta.addWidget(self.project_chip)
         lay.addLayout(meta)
         chips = QHBoxLayout()
         chips.setSpacing(6)
