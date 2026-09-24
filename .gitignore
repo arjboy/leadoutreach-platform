@@ -1,8 +1,12 @@
 venv/
 data/
-build/
+build/*
+!build/prepare_engine.ps1
 dist/
 __pycache__/
 *.pyc
 .pytest_cache/
 .superpowers/
+leadgen/wa_engine/node_modules/
+leadgen/wa_engine/node/
+engine/
