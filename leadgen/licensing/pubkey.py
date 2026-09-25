@@ -13,9 +13,9 @@ from __future__ import annotations
 import os
 import sys
 
-PUBLIC_KEY_B64 = ""            # REPLACE at release build
+PUBLIC_KEY_B64 = "CmACA8N/esvefIELQYmfy/4tJc+56VZjeVs3c70xVbY="   # production Ed25519 public key (safe to publish)
 MANIFEST_PUBKEY_B64 = ""       # release-manifest signing key; empty => falls back to PUBLIC_KEY_B64
-SERVER_URL = "https://license.leadgen.invalid"   # REPLACE with the deployed Worker URL
+SERVER_URL = "https://leadgen-license.leadgen-license-worker.workers.dev"
 
 
 def _frozen() -> bool:

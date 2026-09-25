@@ -4,3 +4,4 @@ node_modules/
 .dev.vars.*
 *.log
 .e2e-tmp/
+.secrets.production.txt
