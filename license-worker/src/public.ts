@@ -1,4 +1,5 @@
 import { loadContent } from "./content";
+import { getCheckInterval } from "./settings";
 import { hashKey, normalizeKey, shortHash } from "./keys";
 import { machinesMatch } from "./match";
 import { hit, peek } from "./ratelimit";
@@ -228,6 +229,7 @@ async function buildSuccess(
     },
     announcements,
     release,
+    check_interval_seconds: await getCheckInterval(env),
     server_time: now,
   });
 }

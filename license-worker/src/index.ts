@@ -1,4 +1,5 @@
 import { handleAdmin } from "./admin";
+import { handleLive } from "./live";
 import { handlePublic } from "./public";
 import { cleanup } from "./ratelimit";
 import { handleSite } from "./site";
@@ -28,9 +29,13 @@ function harden(res: Response, page = false): Response {
 }
 const secure = (res: Response) => harden(res, true);
 
+export { LiveHub } from "./live";
+
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    return harden(await route(req, env, ctx));
+    const res = await route(req, env, ctx);
+    // a 101 upgrade carries the websocket: rebuilding the Response would drop it
+    return res.status === 101 ? res : harden(res);
   },
 } satisfies ExportedHandler<Env>;
 
@@ -39,6 +44,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     const url = new URL(req.url);
     const p = url.pathname;
 
+    if (p === "/v1/live") return handleLive(req, env);
     if (p.startsWith("/v1/")) {
       if (Math.random() < 0.01) ctx.waitUntil(cleanup(env).catch(() => {}));
       const res = await handlePublic(req, env, p);

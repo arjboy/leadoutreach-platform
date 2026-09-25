@@ -1,4 +1,7 @@
 import { deliverKey, providerConfigured, renderKeyEmail } from "./email";
+import { broadcastAll, closeLicenseSocket, liveStats } from "./live";
+import { MAX_SEND, fallbackPack, selectRecipients, sendNotice } from "./notice_email";
+import { INTERVAL_DEFAULT, INTERVAL_MAX, INTERVAL_MIN, getCheckInterval, setCheckInterval } from "./settings";
 import { generateKey, hashKey, normalizeKey, shortHash } from "./keys";
 import { hit, peek } from "./ratelimit";
 import { deviceList, heavyUsers, materializeExpiry, overview, series } from "./stats";
@@ -288,6 +291,7 @@ async function revoke(c: AC, id: string) {
   const l = await getLicense(c.env, id);
   await c.env.DB.prepare("UPDATE licenses SET status = 'revoked' WHERE id = ?1").bind(id).run();
   await audit(c, "revoke", id, { was: l.status });
+  await closeLicenseSocket(c.env, id, "revoked");
   return json({ ok: true, status: "revoked" });
 }
 
@@ -312,6 +316,7 @@ async function resetDevice(c: AC, id: string) {
     ).bind(id),
     c.env.DB.prepare("UPDATE devices SET released_at = ?2 WHERE license_id = ?1 AND released_at IS NULL").bind(id, c.now),
   ]);
+  await closeLicenseSocket(c.env, id, "reset");
   await audit(c, "reset_device", id, { was_status: l.status, machine: l.machine_hash ? l.machine_hash.slice(0, 10) : null });
   return json({ ok: true });
 }
@@ -376,6 +381,30 @@ async function markEmailed(c: AC, id: string) {
   return json({ ok: true });
 }
 
+// --- e-mail customers (service notices)
+
+async function emailCustomers(c: AC, mode: string) {
+  const b = await body(c.req);
+  const subject = optStr(b.subject, 200, "subject");
+  const text = optStr(b.body, 4000, "body");
+  if (!subject || !text) throw bad("subject and body are required");
+  const plan = b.plan ?? null;
+  if (plan !== null && plan !== "" && !PLANS.includes(plan)) throw bad("bad plan");
+  if (b.statuses !== undefined && (!Array.isArray(b.statuses) || b.statuses.some((s: unknown) => typeof s !== "string"))) throw bad("statuses must be a list");
+  const rs = await selectRecipients(c.env, { plan: plan || null, statuses: b.statuses ?? null }, c.now);
+  const provider = providerConfigured(c.env);
+  if (mode === "preview") {
+    return json({ count: rs.length, mode: provider ? "resend" : "manual", max_send: MAX_SEND, ...fallbackPack(c.env, rs, subject, text) });
+  }
+  if (!provider) throw new HttpError(409, "no_provider", "E-mail sending is not configured; use the BCC list or CSV instead.");
+  if (b.confirm_count !== rs.length) throw new HttpError(409, "count_changed", `Confirm the recipient count (currently ${rs.length}).`);
+  if (rs.length === 0) throw bad("No recipients");
+  if (rs.length > MAX_SEND) throw bad(`At most ${MAX_SEND} recipients per send; narrow the plan/status filter or use the CSV.`);
+  const res = await sendNotice(c.env, rs, subject, text);
+  await audit(c, "email_customers", null, { subject, plan: plan || null, attempted: res.attempted, sent: res.sent, failed: res.failed });
+  return json({ ok: res.failed === 0, ...res });
+}
+
 // --- announcements / releases
 
 function parseAnnouncement(b: Record<string, any>, now: number) {
@@ -419,7 +448,15 @@ async function announcements(c: AC, id: string | null) {
       .bind(aid, a.title, a.body, a.level, a.url, a.starts_at, a.expires_at, a.min_version, a.max_version, a.plan, a.enabled, c.now)
       .run();
     await audit(c, "announcement_create", aid, { title: a.title, level: a.level });
-    return json({ id: aid }, 201);
+    let pushed = 0;
+    if (a.enabled && a.starts_at <= c.now && (a.expires_at === null || a.expires_at > c.now)) {
+      pushed = await broadcastAll(
+        c.env,
+        { type: "announcement", id: aid, level: a.level, title: a.title, body: a.body, ...(a.url ? { url: a.url } : {}), ...(a.min_version ? { min_version: a.min_version } : {}), ...(a.max_version ? { max_version: a.max_version } : {}), ...(a.plan ? { plan: a.plan } : {}) },
+        { plan: a.plan, min_version: a.min_version, max_version: a.max_version },
+      );
+    }
+    return json({ id: aid, pushed }, 201);
   }
   if (id && !/^a_[0-9a-f]{12}$/.test(id)) throw new HttpError(404, "not_found");
   const exists = id ? await c.env.DB.prepare("SELECT id FROM announcements WHERE id = ?1").bind(id).first() : null;
@@ -433,11 +470,13 @@ async function announcements(c: AC, id: string | null) {
       .bind(id, a.title, a.body, a.level, a.url, a.starts_at, a.expires_at, a.min_version, a.max_version, a.plan, a.enabled, c.now)
       .run();
     await audit(c, "announcement_update", id, { title: a.title });
+    await broadcastAll(c.env, { type: "refresh" });
     return json({ ok: true });
   }
   if (id && m === "DELETE") {
     await c.env.DB.prepare("DELETE FROM announcements WHERE id = ?1").bind(id).run();
     await audit(c, "announcement_delete", id);
+    await broadcastAll(c.env, { type: "refresh" });
     return json({ ok: true });
   }
   throw new HttpError(405, "method_not_allowed");
@@ -461,6 +500,7 @@ async function releases(c: AC) {
       .bind(latest, minSup, url, notes, b.mandatory === true ? 1 : 0, c.now)
       .run();
     await audit(c, "release_update", latest, { min_supported: minSup, mandatory: b.mandatory === true });
+    await broadcastAll(c.env, { type: "refresh" });
     return json({ ok: true }, 201);
   }
   throw new HttpError(405, "method_not_allowed");
@@ -589,6 +629,30 @@ async function route(c: AC, path: string): Promise<Response> {
     return announcements(c, seg[1] ?? null);
   }
   if (s0 === "releases") return releases(c);
+  if (s0 === "settings") {
+    if (m === "GET") return json({ check_interval_seconds: await getCheckInterval(c.env), min: INTERVAL_MIN, max: INTERVAL_MAX, default: INTERVAL_DEFAULT });
+    if (m === "PUT") {
+      const b = await body(c.req);
+      if (typeof b.check_interval_seconds !== "number" || !Number.isFinite(b.check_interval_seconds)) throw bad("check_interval_seconds must be a number");
+      const v = await setCheckInterval(c.env, b.check_interval_seconds, c.now);
+      await audit(c, "settings_update", "check_interval_seconds", { value: v });
+      return json({ check_interval_seconds: v, clamped: v !== Math.round(b.check_interval_seconds) });
+    }
+    throw new HttpError(405, "method_not_allowed");
+  }
+  if (s0 === "live" && m === "GET") return json(await liveStats(c.env));
+  if (s0 === "email-optouts") {
+    if (m === "GET") return json({ entries: (await c.env.DB.prepare("SELECT * FROM email_optout ORDER BY ts DESC LIMIT 500").all()).results });
+    if (m === "POST") {
+      const b = await body(c.req);
+      const e = optEmail(b.email, "email");
+      if (!e) throw bad("email is required");
+      await c.env.DB.prepare("INSERT OR REPLACE INTO email_optout (email, ts, reason) VALUES (?1,?2,?3)").bind(e.toLowerCase(), c.now, optStr(b.reason, 200, "reason")).run();
+      await audit(c, "email_optout_add", null, null);
+      return json({ ok: true }, 201);
+    }
+  }
+  if (s0 === "email-customers" && m === "POST" && (seg[1] === "preview" || seg[1] === "send")) return emailCustomers(c, seg[1]);
   if (s0 === "audit" && m === "GET") return auditLog(c);
   if (s0 === "email-log" && m === "GET") {
     const r = await c.env.DB.prepare("SELECT * FROM email_log ORDER BY id DESC LIMIT 100").all();

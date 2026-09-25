@@ -19,6 +19,8 @@
       "migrations_dir": "migrations"
     }
   ],
+  "durable_objects": { "bindings": [{ "name": "LIVE_HUB", "class_name": "LiveHub" }] },
+  "migrations": [{ "tag": "v1-live-hub", "new_sqlite_classes": ["LiveHub"] }],
   "vars": {
     "PUBLISHER_NAME": "Arth",
     "PRODUCT_NAME": "LeadGen",
@@ -29,6 +31,7 @@
     "RATE_IP_PER_MIN": "30",
     "RATE_KEY_PER_MIN": "10",
     "FAIL_LOCK_PER_HOUR": "20",
-    "ADMIN_RATE_PER_MIN": "120"
+    "ADMIN_RATE_PER_MIN": "120",
+    "LIVE_SHARDS": "4"
   }
 }

@@ -1,6 +1,7 @@
 export interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
+  LIVE_HUB: DurableObjectNamespace<import("./live").LiveHub>;
   // secrets
   SIGNING_PRIVATE_KEY: string; // base64 of the 32-byte Ed25519 seed
   KEY_HMAC_SECRET: string; // base64 of 32 bytes
@@ -18,6 +19,9 @@ export interface Env {
   RATE_KEY_PER_MIN?: string;
   FAIL_LOCK_PER_HOUR?: string;
   ADMIN_RATE_PER_MIN?: string;
+  LIVE_SHARDS?: string;
+  LIVE_MAX_SOCKETS_PER_HUB?: string;
+  LIVE_CONNECT_PER_MIN?: string;
 }
 
 export type Plan = "week" | "year" | "lifetime" | "custom";
