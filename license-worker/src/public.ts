@@ -4,7 +4,7 @@ import { machinesMatch } from "./match";
 import { hit, peek } from "./ratelimit";
 import { signToken, verifyToken } from "./tokens";
 import type { Env, LicenseRow, Machine } from "./types";
-import { PLAN_SECONDS, VERSION_RE, dayString, json, log, nowSec } from "./util";
+import { PLAN_SECONDS, VERSION_RE, dayString, json, log, nowSec, readTextCapped } from "./util";
 
 const MAX_BODY = 16 * 1024;
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -46,10 +46,8 @@ const num = (v: string | undefined, d: number) => {
 // ---------------------------------------------------------------- validation
 
 async function readJson(req: Request): Promise<Record<string, any>> {
-  const declared = parseInt(req.headers.get("content-length") ?? "0", 10);
-  if (declared > MAX_BODY) throw new Reject("bad_request");
-  const text = await req.text();
-  if (text.length > MAX_BODY) throw new Reject("bad_request");
+  const text = await readTextCapped(req, MAX_BODY);
+  if (text === null) throw new Reject("bad_request");
   let v: unknown;
   try {
     v = JSON.parse(text);
@@ -181,6 +179,9 @@ export async function refreshStatus(env: Env, lic: LicenseRow, now: number): Pro
   let expire = false;
   if (lic.status === "active" && lic.expires_at !== null && lic.expires_at <= now) expire = true;
   if (lic.status === "unused" && lic.activated_at === null && lic.redeem_by !== null && lic.redeem_by <= now)
+    expire = true;
+  // released by an admin reset but the term clock kept running: a lapsed term must not be re-bound
+  if (lic.status === "unused" && lic.activated_at !== null && lic.expires_at !== null && lic.expires_at <= now)
     expire = true;
   if (expire) {
     await env.DB.prepare("UPDATE licenses SET status = 'expired' WHERE id = ?1 AND status IN ('active','unused')")

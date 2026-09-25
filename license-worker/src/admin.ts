@@ -3,7 +3,7 @@ import { generateKey, hashKey, normalizeKey, shortHash } from "./keys";
 import { hit, peek } from "./ratelimit";
 import { deviceList, heavyUsers, materializeExpiry, overview, series } from "./stats";
 import type { Env, LicenseRow } from "./types";
-import { VERSION_RE, json, log, newId, nowSec, timingSafeEqualStr } from "./util";
+import { VERSION_RE, json, log, newId, nowSec, readTextCapped, timingSafeEqualStr } from "./util";
 
 const PLANS = ["week", "year", "lifetime"];
 const EMAIL_RE = /^[^\s@<>"]{1,64}@[^\s@<>"]{1,190}\.[^\s@<>"]{2,24}$/;
@@ -35,8 +35,8 @@ interface AC {
 // -------------------------------------------------------------------- helpers
 
 async function body(req: Request): Promise<Record<string, any>> {
-  const text = await req.text();
-  if (text.length > 64 * 1024) throw bad("Body too large");
+  const text = await readTextCapped(req, 64 * 1024);
+  if (text === null) throw bad("Body too large");
   if (!text.trim()) return {};
   try {
     const v = JSON.parse(text);

@@ -10,6 +10,9 @@ export async function materializeExpiry(env: Env, now: number) {
     env.DB.prepare(
       "UPDATE licenses SET status = 'expired' WHERE status = 'unused' AND activated_at IS NULL AND redeem_by IS NOT NULL AND redeem_by <= ?1",
     ).bind(now),
+    env.DB.prepare(
+      "UPDATE licenses SET status = 'expired' WHERE status = 'unused' AND activated_at IS NOT NULL AND expires_at IS NOT NULL AND expires_at <= ?1",
+    ).bind(now),
   ]);
 }
 

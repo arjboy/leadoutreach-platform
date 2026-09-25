@@ -40,5 +40,7 @@ export async function cleanup(env: Env): Promise<void> {
     env.DB.prepare("DELETE FROM usage_reports WHERE ts < ?1").bind(now - 90 * 86400),
     env.DB.prepare("DELETE FROM usage_daily WHERE day < date(?1, 'unixepoch')").bind(now - 400 * 86400),
     env.DB.prepare("DELETE FROM activation_log WHERE ts < ?1").bind(now - 400 * 86400),
+    // failed-login noise only; real admin actions are never pruned
+    env.DB.prepare("DELETE FROM admin_audit WHERE actor = 'anonymous' AND ts < ?1").bind(now - 60 * 86400),
   ]);
 }

@@ -7,18 +7,34 @@ const CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; " +
   "base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-function secure(res: Response): Response {
+const BASE_HEADERS: Record<string, string> = {
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+  "referrer-policy": "no-referrer",
+  "strict-transport-security": "max-age=31536000; includeSubDomains",
+  "cross-origin-resource-policy": "same-origin",
+};
+
+/** Security headers for every response (API, admin, 404, health). HTML/JS assets additionally get the CSP. */
+function harden(res: Response, page = false): Response {
   const r = new Response(res.body, res);
-  r.headers.set("content-security-policy", CSP);
-  r.headers.set("x-content-type-options", "nosniff");
-  r.headers.set("x-frame-options", "DENY");
-  r.headers.set("referrer-policy", "no-referrer");
-  r.headers.set("cache-control", "no-cache");
+  for (const [k, v] of Object.entries(BASE_HEADERS)) r.headers.set(k, v);
+  if (page) r.headers.set("content-security-policy", CSP);
+  else if (!r.headers.has("content-security-policy")) r.headers.set("content-security-policy", "default-src 'none'; frame-ancestors 'none'");
+  if (page) r.headers.set("cache-control", "no-cache");
+  else if (!r.headers.has("cache-control")) r.headers.set("cache-control", "no-store");
   return r;
 }
+const secure = (res: Response) => harden(res, true);
 
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    return harden(await route(req, env, ctx));
+  },
+} satisfies ExportedHandler<Env>;
+
+async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  {
     const url = new URL(req.url);
     const p = url.pathname;
 
@@ -48,5 +64,5 @@ export default {
       status: 404,
       headers: { "content-type": "application/json", "cache-control": "no-store" },
     });
-  },
-} satisfies ExportedHandler<Env>;
+  }
+}

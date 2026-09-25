@@ -107,3 +107,32 @@ export function log(level: "info" | "warn" | "error", msg: string, fields: Recor
 export function dayString(ts: number): string {
   return new Date(ts * 1000).toISOString().slice(0, 10);
 }
+
+/** Reads a request body as text, refusing (returns null) once it exceeds `max` bytes, without buffering it all. */
+export async function readTextCapped(req: Request, max: number): Promise<string | null> {
+  const declared = parseInt(req.headers.get("content-length") ?? "0", 10);
+  if (declared > max) return null;
+  if (!req.body) return "";
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.byteLength;
+    if (n > max) {
+      try {
+        await reader.cancel();
+      } catch {}
+      return null;
+    }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(n);
+  let o = 0;
+  for (const c of chunks) {
+    all.set(c, o);
+    o += c.byteLength;
+  }
+  return new TextDecoder().decode(all);
+}
