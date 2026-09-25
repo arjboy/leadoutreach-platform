@@ -6,6 +6,8 @@ import threading
 import time
 from dataclasses import dataclass, field
 
+from leadgen.entitlements import Entitlements
+
 from . import pubkey, usage, updates
 from .errors import LicenseError, message_for
 from .fingerprint import Fingerprint, get_fingerprint
@@ -17,7 +19,7 @@ CLOCK_TOLERANCE = 900.0            # seconds the clock may appear to go backward
 HEARTBEAT_INTERVAL = 6 * 3600      # a token older than this is flagged needs_online_check (offline grace is unchanged)
 ANNOUNCEMENT_MIN_GAP = 30.0        # refresh_announcements() calls the server at most this often
 SERVER_CODES = {"bad_key_format", "bad_request", "bad_token", "key_not_found", "key_already_used", "revoked",
-                "expired", "machine_mismatch", "no_transfers_left", "rate_limited", "server_error"}
+                "expired", "machine_mismatch", "no_transfers_left", "rate_limited", "server_error", "update_required"}
 DENY_CODES = {"revoked", "expired", "machine_mismatch", "key_already_used", "bad_token"}
 
 
@@ -33,6 +35,9 @@ class LicenseStatus:
     needs_online_check: bool = False
     features: tuple = ()
     license_id: str | None = None
+    plan_name: str | None = None        # the human plan/template name ("Pro"), when the server sent one
+    in_expiry_grace: bool = False       # past expires_at but inside policy.expiry_grace_days: works, with a warning
+    expiry_grace_left: float | None = None   # days until the grace period ends
 
     @property
     def is_lifetime(self) -> bool:
@@ -55,9 +60,13 @@ class LicenseStatus:
         """Plain-language one-liner for the UI."""
         if not self.valid:
             return self.message or message_for(self.reason)
+        if self.in_expiry_grace:
+            d = max(0, math.ceil((self.expiry_grace_left or 0) - 1e-9))
+            return f"License expired, {d} day{'s' if d != 1 else ''} of grace left"
+        name = self.plan_name or (self.plan or "").capitalize()
         if self.is_lifetime:
-            return "Lifetime license"
-        return f"{(self.plan or '').capitalize()} license, {self.remaining_text()} left"
+            return f"{name} license, lifetime" if self.plan_name else "Lifetime license"
+        return f"{name} license, {self.remaining_text()} left"
 
 
 def check_server_url(url: str) -> str:
@@ -105,6 +114,7 @@ class LicenseClient:
         self._ann_lock = threading.Lock()
         self._last_ann_refresh: float | None = None
         self.last_announcement_error: str | None = None
+        self._ent_cache: tuple[float, Entitlements] | None = None
 
     # ---- plumbing ----
     @property
@@ -135,6 +145,8 @@ class LicenseClient:
                     last = "server_error"
                 elif status == 429:
                     raise LicenseError("rate_limited")
+                elif status == 426:
+                    raise LicenseError("update_required")
                 else:
                     raise LicenseError(code if code in SERVER_CODES else "server_error")
             if attempt + 1 < self.retries:
@@ -148,6 +160,7 @@ class LicenseClient:
         t = verify_token(tok, fp, now, self._pubkey(), check_expiry=False)
         self.store.save_token(tok, now)
         updates.store_response_extras(self.store, data, now)
+        self._ent_cache = None
         return t
 
     # ---- public API ----
@@ -184,17 +197,31 @@ class LicenseClient:
         try:
             data = self._post("/v1/validate", body)
         except LicenseError as e:
+            if e.code == "expired" and self._in_expiry_grace(stored.token, now):
+                return self.status()          # past the end date but inside the plan's grace days: keep working
             if e.code in DENY_CODES:
                 self.store.mark_denied(e.code)
+            self._ent_cache = None
             raise
         self._accept(data, fp, now)
         usage.after_heartbeat(self.store, now)
         return self.status()
 
+    def _in_expiry_grace(self, token: str, now: float) -> bool:
+        try:
+            t = parse_token(token, self._pubkey())
+        except LicenseError:
+            return False
+        if t.license_expires_at is None or now < t.license_expires_at:
+            return False
+        days = Entitlements.from_dict(t.ent).expiry_grace_days
+        return days > 0 and now < t.license_expires_at + days * 86400
+
     def sign_out(self) -> None:
         """Local-only sign-out: forget the stored license/token and cached announcements. No server call, so the
         key stays bound to this computer and can be re-entered here. Never touches user leads/data. Safe to call
         when already signed out."""
+        self._ent_cache = None
         self.store.clear_all()
 
     def deregister(self) -> int | None:
@@ -208,6 +235,7 @@ class LicenseClient:
             stored = self.store.load()
         except LicenseError:
             stored = None  # damaged local file: nothing usable to release
+            self._ent_cache = None
             self.store.clear_all()
         if stored is None or not stored.token:
             self.store.clear_all()
@@ -257,14 +285,24 @@ class LicenseClient:
             t = verify_token(stored.token, self.fingerprint(), now, self._pubkey(), check_expiry=False)
         except LicenseError as e:
             return bad(e.code)
-        common = dict(plan=t.plan, expires_at=t.license_expires_at, features=t.features, license_id=t.license_id)
+        common = dict(plan=t.plan, expires_at=t.license_expires_at, features=t.features, license_id=t.license_id,
+                      plan_name=t.plan_name)
         if now < t.issued_at - CLOCK_TOLERANCE:
             return bad("clock_tampered", **common)
-        if stored.denied:
+        grace_days = Entitlements.from_dict(t.ent).expiry_grace_days
+        expired = t.license_expires_at is not None and now >= t.license_expires_at
+        in_grace = expired and grace_days > 0 and now < t.license_expires_at + grace_days * 86400
+        if stored.denied and not (stored.denied == "expired" and in_grace):
             return bad(stored.denied, **common)
         days_left = None if t.license_expires_at is None else max(0.0, (t.license_expires_at - now) / 86400)
-        if t.license_expires_at is not None and now >= t.license_expires_at:
+        if expired and not in_grace:
             return bad("expired", **common, days_left=0.0)
+        if in_grace:
+            self.store.record_seen(now)
+            return LicenseStatus(valid=True, reason="ok", message="", days_left=0.0, offline_grace_left=0.0,
+                                 needs_online_check=(now - t.issued_at) > HEARTBEAT_INTERVAL, in_expiry_grace=True,
+                                 expiry_grace_left=(t.license_expires_at + grace_days * 86400 - now) / 86400,
+                                 **common)
         grace_left = (t.token_expires_at - now) / 86400
         if grace_left <= 0:
             return bad("offline_expired", **common, days_left=days_left, needs_online_check=True)
@@ -326,7 +364,52 @@ class LicenseClient:
         return updates.get_announcements(self.store, self.app_version, st.plan, self.clock())
 
     def update_info(self) -> updates.UpdateInfo | None:
-        return updates.update_info(self.store, self.app_version)
+        """Release info judged with the server's clock (see UpdateInfo). Also carries the plan's version floor."""
+        return updates.update_info(self.store, self.app_version, self._policy_min(), self.server_now)
+
+    def server_now(self) -> float:
+        """'Now' in the server's time frame (its `server_time` at the last check as reference), never earlier than the
+        latest time this app has seen: a PC clock turned back does not postpone an enforced update."""
+        m = self.store.meta()
+        st, ft = m.get("server_time"), m.get("fetched_at")
+        ok = all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (st, ft))
+        now = self.clock() + ((st - ft) if ok else 0.0)
+        try:
+            return max(now, self.store.last_seen())
+        except Exception:  # noqa: BLE001
+            return now
+
+    def _token_payload(self) -> TokenPayload | None:
+        try:
+            stored = self.store.load()
+            if stored is None or not stored.token:
+                return None
+            return verify_token(stored.token, self.fingerprint(), self.clock(), self._pubkey(), check_expiry=False)
+        except LicenseError:
+            return None
+
+    def _policy_min(self) -> str | None:
+        t = self._token_payload()
+        return Entitlements.from_dict(t.ent).min_app_version if t is not None else None
+
+    # ---- entitlements (docs/ENTITLEMENTS.md) ----
+    ENT_CACHE_SECONDS = 5.0
+
+    def entitlements(self) -> Entitlements:
+        """What the license allows, read ONLY from the signed token (a response copy is display-only and ignored
+        here). A legacy token without `ent` is unlimited. Not licensed / denied / tampered: everything blocked."""
+        mono = self.monotonic()
+        c = self._ent_cache
+        if c is not None and mono - c[0] < self.ENT_CACHE_SECONDS:
+            return c[1]
+        st = self.status()
+        t = self._token_payload() if st.valid else None
+        ent = Entitlements.locked() if t is None else Entitlements.from_dict(t.ent, plan_name=t.plan_name)
+        self._ent_cache = (mono, ent)
+        return ent
+
+    def invalidate_entitlements(self) -> None:
+        self._ent_cache = None
 
 
 # ---- module-level convenience (default client) ----

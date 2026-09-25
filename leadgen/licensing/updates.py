@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .store import LicenseStore
 
@@ -18,29 +18,89 @@ def clamp_interval(v) -> int:
 
 
 def ver_tuple(v) -> tuple:
-    try:
-        return tuple(int(x) for x in str(v).split("."))
-    except (ValueError, TypeError):
+    """'1.10.0' -> (1, 10); a leading 'v' and pre-release/build suffixes ('1.2.3-beta', '1.2.3+5') are ignored and
+    trailing zeros dropped, so '1.2' == '1.2.0' and '1.10' > '1.9'. Unparseable -> (0,)."""
+    import re
+    m = re.match(r"^\s*v?(\d+(?:\.\d+)*)", str(v if v is not None else ""), re.I)
+    if not m:
         return (0,)
+    t = [int(x) for x in m.group(1).split(".")]
+    while len(t) > 1 and t[-1] == 0:
+        t.pop()
+    return tuple(t)
+
+
+def parse_epoch(v) -> float | None:
+    """`enforce_after`: Unix seconds, or an ISO-8601 string (docs/ENTITLEMENTS.md section 4). None if unusable."""
+    if v is None or isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return float(v) if v == v and v > 0 else None
+    if isinstance(v, str) and v.strip():
+        from datetime import datetime, timezone
+        t = v.strip()
+        try:
+            if t.replace(".", "", 1).isdigit():
+                return float(t) or None
+            d = datetime.fromisoformat(t.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).timestamp()
+    return None
 
 
 @dataclass(frozen=True)
 class UpdateInfo:
+    """Release info + the entitlement floor, judged against ``now`` (docs/ENTITLEMENTS.md section 4).
+
+    ``clock`` supplies "now" in the server's time frame (server_time as reference, never earlier than the last time
+    this app saw), so turning the PC clock back does not postpone an enforced update."""
     latest_version: str
     min_supported: str
     download_url: str
     notes: str
     mandatory: bool
     app_version: str
+    enforce_after: float | None = None
+    policy_min: str | None = None            # entitlements.policy.min_app_version
+    clock: object = field(default=None, compare=False, repr=False)
+
+    def now(self) -> float:
+        return float(self.clock()) if callable(self.clock) else time.time()
 
     @property
     def is_update_available(self) -> bool:
-        return ver_tuple(self.latest_version) > ver_tuple(self.app_version)
+        return bool(self.latest_version) and ver_tuple(self.latest_version) > ver_tuple(self.app_version)
+
+    @property
+    def below_floor(self) -> bool:
+        """Version below min_supported or policy.min_app_version: blocked now, never softened by enforce_after."""
+        app = ver_tuple(self.app_version)
+        return any(app < ver_tuple(m) for m in (self.min_supported, self.policy_min) if m and str(m) != "0")
+
+    @property
+    def state(self) -> str:
+        """'ok' | 'available' | 'countdown' | 'blocked'."""
+        if self.below_floor:
+            return "blocked"
+        if not self.is_update_available:
+            return "ok"
+        if not self.mandatory:
+            return "available"
+        if self.enforce_after is None or self.now() >= self.enforce_after:
+            return "blocked"
+        return "countdown"
 
     @property
     def is_mandatory(self) -> bool:
-        return bool(self.mandatory and self.is_update_available) or \
-            ver_tuple(self.app_version) < ver_tuple(self.min_supported or "0")
+        return self.state == "blocked"
+
+    @property
+    def seconds_left(self) -> float | None:
+        """Seconds until enforcement while counting down, else None."""
+        if self.state != "countdown":
+            return None
+        return max(0.0, self.enforce_after - self.now())
 
 
 def _web_url(u) -> str | None:
@@ -65,11 +125,12 @@ def store_response_extras(store: LicenseStore, data: dict, now: float) -> None:
         d["title"], d["body"] = _text(d["title"], 200), _text(d["body"], 4000)
         anns.append(d)
     rel = data.get("release")
-    rel = {k: rel.get(k) for k in ("latest_version", "min_supported", "download_url", "notes", "mandatory")} \
-        if isinstance(rel, dict) else None
+    rel = {k: rel.get(k) for k in ("latest_version", "min_supported", "download_url", "notes", "mandatory",
+                                   "enforce_after")} if isinstance(rel, dict) else None
     if rel is not None:
         rel["download_url"] = _web_url(rel["download_url"])
         rel["notes"] = _text(rel["notes"], 8000)
+        rel["enforce_after"] = parse_epoch(rel["enforce_after"])
     extra = {}
     lic = data.get("license")
     if isinstance(lic, dict):                       # shown in Settings > License; ints only, nothing else is kept
@@ -112,10 +173,12 @@ def get_announcements(store: LicenseStore, app_version: str, plan: str | None = 
     return out
 
 
-def update_info(store: LicenseStore, app_version: str) -> UpdateInfo | None:
-    r = store.meta().get("release")
-    if not r or not r.get("latest_version"):
+def update_info(store: LicenseStore, app_version: str, policy_min: str | None = None, clock=None) -> UpdateInfo | None:
+    """None when there is nothing to say (no release info and no version floor from the plan)."""
+    r = store.meta().get("release") or {}
+    if not r.get("latest_version") and not policy_min:
         return None
-    return UpdateInfo(latest_version=str(r["latest_version"]), min_supported=str(r.get("min_supported") or "0"),
+    return UpdateInfo(latest_version=str(r.get("latest_version") or ""), min_supported=str(r.get("min_supported") or "0"),
                       download_url=str(r.get("download_url") or ""), notes=str(r.get("notes") or ""),
-                      mandatory=bool(r.get("mandatory")), app_version=app_version)
+                      mandatory=bool(r.get("mandatory")), app_version=app_version,
+                      enforce_after=parse_epoch(r.get("enforce_after")), policy_min=policy_min or None, clock=clock)

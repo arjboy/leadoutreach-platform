@@ -37,6 +37,7 @@ ERROR_TEXT = {
     "bad_token": "The license data wasn't valid. Enter your key again.",
     "bad_request": "The license server didn't understand the request. Please update the app and try again.",
     "integrity": "The app's files were modified. Please reinstall the app.",
+    "update_required": f"This version of {branding.APP_NAME} is no longer supported — please update to activate a license.",
     "unavailable": "The license check isn't available in this copy. Please reinstall the app.",
 }
 RETRY_CODES = {"network", "server_error", "offline_expired", "rate_limited"}

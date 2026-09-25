@@ -1,6 +1,8 @@
 """Plain-language license errors."""
 from __future__ import annotations
 
+from .. import branding
+
 MESSAGES = {
     "bad_key_format": "That license key doesn't look right. Check it for typos (keys look like LOUT-XXXX-XXXX-XXXX-XXXX-XXXX).",
     "key_not_found": "That license key was not recognised. Check it for typos or contact support.",
@@ -18,6 +20,8 @@ MESSAGES = {
     "integrity": "LeadGen's files were modified. Please reinstall the app.",
     "server_error": "The license server had a problem. Please try again later.",
     "bad_token": "The license data is not valid. Please activate again.",
+    "update_required": f"This version of {branding.APP_NAME} is no longer supported. Please update the app to activate a "
+                       "license.",
     "bad_request": "The license request was not understood. Please update LeadGen and try again.",
 }
 

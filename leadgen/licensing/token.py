@@ -32,6 +32,8 @@ class TokenPayload:
     engine_key: bytes
     offline_grace_days: float
     raw: dict
+    ent: dict | None = None            # entitlements (docs/ENTITLEMENTS.md); None = a legacy token: unlimited
+    plan_name: str | None = None
 
 
 def parse_token(token: str, public_key_b64: str | None = None) -> TokenPayload:
@@ -52,7 +54,9 @@ def parse_token(token: str, public_key_b64: str | None = None) -> TokenPayload:
             token_expires_at=int(d["token_expires_at"]),
             license_expires_at=None if d.get("license_expires_at") is None else int(d["license_expires_at"]),
             features=tuple(d.get("features") or ()), engine_key=base64.b64decode(d.get("engine_key") or ""),
-            offline_grace_days=float(d.get("offline_grace_days", 7)), raw=d)
+            offline_grace_days=float(d.get("offline_grace_days", 7)), raw=d,
+            ent=d.get("ent") if isinstance(d.get("ent"), dict) else None,
+            plan_name=d.get("plan_name") if isinstance(d.get("plan_name"), str) else None)
     except (ValueError, KeyError, TypeError, InvalidSignature, json.JSONDecodeError):
         raise LicenseError("tampered")
 
