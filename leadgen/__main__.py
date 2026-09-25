@@ -9,6 +9,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--data-dir", metavar="DIR", help="override the data directory")
     ap.add_argument("--screenshot-dir", metavar="DIR",
                     help="dev: render every page offscreen to PNGs (both themes, populated + empty) and exit")
+    ap.add_argument("--minimized", action="store_true", help="start hidden in the tray (used by Start with Windows)")
     args = ap.parse_args(argv)
     if args.data_dir:
         os.environ["LEADGEN_DATA_DIR"] = args.data_dir

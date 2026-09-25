@@ -1,6 +1,7 @@
 """QApplication bootstrap."""
 from __future__ import annotations
 
+import os
 import sys
 
 from PySide6.QtCore import Qt
@@ -42,6 +43,13 @@ def build(repo, show: bool = True):
     def open_main() -> MainWindow:
         w = MainWindow(ctx)
         state["window"] = w
+        from .tray import TrayController
+        ctx.tray = TrayController(ctx, w)
+        ctx.tray.apply()
+        if getattr(ctx.runtime, "recovered", None):
+            n = len(ctx.runtime.recovered)
+            ctx.toast(f"{n} message{'s' if n != 1 else ''} were interrupted last time and need your review "
+                      "(Outreach). They were not resent.", "warning", timeout=10000)
         if show:
             w.show()
         return w
@@ -69,12 +77,46 @@ def shutdown(ctx) -> None:
         rt.shutdown()
 
 
+def channel() -> str:
+    """'dev' skips the license gate (dev builds, tests, source runs with LEADGEN_CHANNEL=dev); anything else = release."""
+    return (os.environ.get("LEADGEN_CHANNEL") or "release").strip().lower()
+
+
+def license_gate() -> str | None:
+    """Startup license guard for the RELEASE channel. Returns None when the app may run, else the plain-language
+    reason it must not (fails closed). The dev channel never imports or calls the licensing package."""
+    if channel() == "dev":
+        return None
+    try:
+        from ..licensing import guard
+        from ..licensing.errors import LicenseError
+    except Exception as e:  # noqa: BLE001 - a release build without its licensing package must not run
+        return f"License check unavailable ({type(e).__name__})."
+    try:
+        guard.require_license()
+    except LicenseError as e:
+        return str(e) or "This copy of LeadGen is not licensed."
+    except Exception as e:  # noqa: BLE001
+        return f"License check failed ({type(e).__name__})."
+    return None
+
+
 def run(argv: list[str] | None = None) -> int:
     from ..db.repo import Repo
 
     app = create_app(argv)
+    blocked = license_gate()
+    if blocked:
+        from PySide6.QtWidgets import QMessageBox
+        QMessageBox.critical(None, "LeadGen license", blocked)
+        return 2
     repo = Repo()
     ctx, state = build(repo)
+    win = state.get("window")
+    if win is not None and "--minimized" in (argv or sys.argv) or "--minimized" in sys.argv:
+        tray = getattr(ctx, "tray", None)
+        if win is not None and tray is not None and tray.is_active():
+            win.hide()
     app._leadgen_state = (ctx, state)  # keep references alive
     app.aboutToQuit.connect(lambda: shutdown(ctx))
     code = app.exec()

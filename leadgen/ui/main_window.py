@@ -278,6 +278,12 @@ class MainWindow(QMainWindow):
                 w.save_state()
 
     def closeEvent(self, e) -> None:  # noqa: N802
+        tray = getattr(self.ctx, "tray", None)
+        if tray is not None and tray.should_hide_on_close():
+            e.ignore()
+            self.hide()
+            tray.hidden_to_tray()
+            return
         try:
             self.save_state()
         finally:

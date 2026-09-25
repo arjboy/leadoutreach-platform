@@ -67,16 +67,17 @@ Things that were checked and closed:
 * **Baileys version lookup.** The upstream library asks GitHub for the newest WhatsApp Web version on every connect.
   LeadGen no longer does: the version is pinned (row 4) and the lookup is an explicit, user-approved fallback.
 
-## `leadgen/licensing/` - present in the source tree, NOT active in this build
+## `leadgen/licensing/` - license check in the release channel only
 
-The repository contains a license-client package (`leadgen/licensing/`, with a reference server in
-`licensing_reference/`) that, **if it were wired into the app**, would contact a license server (activation, a
-refresh about every 6 hours, optional aggregate usage counters, release notices). It is **not imported by the
-application**: no module outside `leadgen/licensing/` references it, no window opens it, and its server URL is the
-placeholder `https://license.leadgen.invalid`. Because it would contradict the promise above ("no servers", "no
-update pings"), `tests/test_privacy_audit.py` fails if anything imports it. To ship licensing, this file, the privacy
-panel wording and the README must be updated first (a "license check" row here, the exact fields sent, and a
-user-visible opt-out for usage statistics; the client's `SHARE_USAGE_DEFAULT = True` would have to become opt-in).
+Release builds (`LEADGEN_CHANNEL` unset or `release`) run the license guard once at startup
+(`leadgen/ui/app.py` -> `leadgen/licensing/guard.py`). **This is a network call to a license server** (activation,
+then a refresh about every 6 hours, optional aggregate usage counters, release notices; the server URL is set at
+release build time - the source placeholder is `https://license.leadgen.invalid`). It sends a hashed hardware
+fingerprint and the license key, never leads, messages or contact data. **Dev-channel builds
+(`LEADGEN_CHANNEL=dev`) never import or call it**, so the "no servers" wording in the app describes the dev build; a
+release build has one server: the license server. The privacy panel wording must be revisited before a release ships
+(the client's `SHARE_USAGE_DEFAULT = True` would also have to become opt-in). `tests/test_privacy_audit.py` fails if
+anything other than the startup gate imports the licensing package.
 
 ## Third-party programs LeadGen starts
 

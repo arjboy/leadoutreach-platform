@@ -136,9 +136,9 @@ def test_no_telemetry_crash_reporting_or_update_check_code():
         assert not re.search(r"check_for_update|latest_version|releases/latest|auto_?update", text, re.I), _rel(p)
 
 
-def test_licensing_client_is_dormant_and_disclosed():
-    """leadgen/licensing/ would contact a server (activation, ~6-hourly refresh, optional usage counters). It must
-    stay unwired until docs/PRIVACY.md and the privacy panel say so."""
+def test_licensing_is_wired_only_through_the_startup_gate_and_disclosed():
+    """The license client contacts a server (activation, ~6-hourly refresh, optional usage counters). The ONLY
+    importer allowed is the release-channel startup gate in leadgen/ui/app.py, and docs/PRIVACY.md must say so."""
     importers = []
     for p in PKG.rglob("*.py"):
         parts = set(p.relative_to(ROOT).parts)
@@ -147,9 +147,8 @@ def test_licensing_client_is_dormant_and_disclosed():
         text = p.read_text(encoding="utf-8", errors="ignore")
         if re.search(r"leadgen\.licensing|from\s+\.+\s*licensing|from\s+\.+licensing|import\s+licensing", text):
             importers.append(_rel(p))
-    assert not importers, ("Licensing is wired into the app but PRIVACY.md/panel still promise no servers: "
-                           + repr(importers))
-    assert "leadgen/licensing" in PRIVACY and "NOT active" in PRIVACY
+    assert importers == ["leadgen/ui/app.py"], importers
+    assert "leadgen/licensing" in PRIVACY and "release channel" in PRIVACY and "LEADGEN_CHANNEL=dev" in PRIVACY
 
 
 def test_selenium_manager_statistics_are_switched_off():
@@ -201,3 +200,13 @@ def test_the_scanner_itself_detects_network_code():
         assert re.search(JS_PATTERNS[name], code), name
     assert TELEMETRY_WORDS.search("import sentry_sdk") and TELEMETRY_WORDS.search("url = 'https://api.mixpanel.com/track'")
     assert not TELEMETRY_WORDS.search("QScrollBar::handle { }") and not TELEMETRY_WORDS.search('"sentry.io",  # junk')
+
+
+def test_license_gate_skipped_in_dev_and_fails_closed_in_release(monkeypatch):
+    from leadgen.ui import app
+    monkeypatch.setenv("LEADGEN_CHANNEL", "dev")
+    assert app.channel() == "dev" and app.license_gate() is None
+    monkeypatch.setenv("LEADGEN_CHANNEL", "release")
+    assert app.license_gate()                      # no valid license / empty public key -> refuses to run
+    monkeypatch.delenv("LEADGEN_CHANNEL")
+    assert app.channel() == "release" and app.license_gate()
