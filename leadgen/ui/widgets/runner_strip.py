@@ -100,7 +100,7 @@ class RunnerStrip(Card):
         self.auto.setChecked(self.rt.scheduler.auto_resume)
         self.auto.toggled.connect(self.rt.scheduler.set_auto_resume)
         top.addWidget(self.auto)
-        self.b_start = button("Start sending", "play", "primary")
+        self.b_start = button("Start sending…", "play", "primary")
         self.b_pause = button("Pause", "pause")
         self.b_resume = button("Resume", "play", "primary")
         self.b_stop = button("Stop", "stop")
@@ -133,9 +133,9 @@ class RunnerStrip(Card):
             self.update_view()
 
     def start(self) -> None:
-        ok, msg = self.ctl.start(self.channel)
-        if not ok and msg:
-            self.ctx.toast(msg, "warning", timeout=6000)
+        """'Start sending' always goes through the pre-flight dialog: nothing is sent until the user says Start."""
+        from .preflight_dialog import run_preflight
+        run_preflight(self.ctx, self.channel, parent=self.window() if self.window() is not self else None)
         self.update_view()
 
     def _finished(self, channel: str, reason: str, message: str) -> None:
@@ -165,7 +165,9 @@ class RunnerStrip(Card):
         elif state == "finished" and st.reason == "queue_empty":
             badge = ("Done", "success")
         elif state == "finished" and st.reason in ("aborted", "error", "channel_unavailable"):
-            badge = ("Needs attention", "danger")
+            badge = ("Paused: needs attention", "danger")
+        elif state == "finished" and st.reason == "batch_done":
+            badge = ("Batch done", "success")
         self.state_badge.set(*badge[:1], role=badge[1])
         c = self.ctl.counters(ch)
         bits = [f"{c['pending']:,} pending"]
@@ -183,7 +185,7 @@ class RunnerStrip(Card):
         self.b_pause.setVisible(state == "running")
         self.b_resume.setVisible(state == "paused")
         self.b_stop.setVisible(active)
-        self.b_start.setText("Start sending" if state != "finished" else "Start again")
+        self.b_start.setText("Start sending…" if state != "finished" else "Start again…")
         if self.auto.isChecked() != self.rt.scheduler.auto_resume:
             self.auto.blockSignals(True)
             self.auto.setChecked(self.rt.scheduler.auto_resume)

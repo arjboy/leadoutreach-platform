@@ -20,7 +20,7 @@ from . import outreach
 from .outreach import TS_FMT, Limits, parse_utc
 
 # states a status_fn may return; only these two can send
-USABLE = frozenset({"connected", "ok"})
+USABLE = frozenset({"connected", "ok", "starting", "connecting"})   # "connecting": the sender waits for it
 EMAIL_CAP_KEY = "email.cap."          # + account id -> per-account daily cap (int)
 WA_MODE_ACTIVE, WA_MODE_ROTATE = "active", "rotate"
 

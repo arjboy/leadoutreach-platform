@@ -1,23 +1,29 @@
 """Process-wide outreach runtime: ONE lazily-created WhatsApp session, the runner controller and the scheduler.
 
 ``attach(ctx)`` hangs a :class:`Runtime` on the app context as ``ctx.runtime`` (additive attribute; created on first
-use so tests and the screenshot pipeline get it for free). Nothing here starts Chromium until the user opens the
-WhatsApp settings, presses Reconnect, or starts a WhatsApp send.
+use so tests and the screenshot pipeline get it for free). Nothing here starts the WhatsApp engine until the user opens
+the WhatsApp settings, presses Reconnect, or starts a WhatsApp send.
 
-Threading: the OutreachRunner runs on a QThread (``RunnerWorker``); the WhatsApp sender talks to the Baileys engine over local HTTP
-and is safe to call from that worker thread (see services/whatsapp.py).
+Milestone O safety: on startup every message left in 'sending' by a crash becomes 'needs_review' (never retried);
+runs are started with a per-account pool (caps, warm-up, rotation), can be limited to "send next N", persist their
+state (a fault pause survives a restart and only the user - or a schedule the user created - starts the next run) and
+loudly notify on auto-pause.
+
+Threading: the OutreachRunner runs on a QThread (``RunnerWorker``); the WhatsApp sender talks to the Baileys engine over
+local HTTP and is safe to call from that worker thread (see services/whatsapp.py).
 """
 from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from .. import paths
-from ..services import email_auth, outreach
+from ..services import accounts as acct_mod
+from ..services import email_auth, outreach, schedule_exec
 from ..services.scheduler import Scheduler, saved_searches
 from ..workers import Worker
 
@@ -25,6 +31,7 @@ log = logging.getLogger(__name__)
 
 TICK_MS = 60_000
 CHANNEL_NAME = {"whatsapp": "WhatsApp", "email": "Email"}
+EMAIL_ROTATE_KEY = "email.rotate"
 
 
 def active_project(ctx) -> int | None:
@@ -76,6 +83,13 @@ class ChannelState:
     failed: int = 0
     skipped: int = 0
     last_error: str = ""
+    needs_review: int = 0
+    pause_code: str = ""               # machine code of the auto-pause (see outreach.PAUSE_INFO)
+    max_messages: int | None = None    # "send next N" of this run
+    source: str = "manual"             # manual | schedule
+    schedule_run_id: int | None = None
+    account: str = ""                  # label of the account sending right now
+    run_params: dict = field(default_factory=dict)
 
 
 class OutreachController(QObject):
@@ -84,6 +98,8 @@ class OutreachController(QObject):
     statusChanged = Signal(str)                # channel - status line / counters changed
     queueChanged = Signal()                    # something in the queue changed (sent/failed/skipped/...)
     runFinished = Signal(str, str, str)        # channel, reason, message
+    faultChanged = Signal(str)                 # channel - a fault pause was raised / cleared
+    reviewChanged = Signal()                   # needs_review items appeared / were resolved
 
     def __init__(self, ctx, runtime: "Runtime", runner_kwargs: dict[str, Any] | None = None,
                  parent: QObject | None = None) -> None:
@@ -111,20 +127,45 @@ class OutreachController(QObject):
         self.stateChanged.emit(channel)
         self.statusChanged.emit(channel)
 
+    # ---- persisted fault / review state (survives a restart) ----
+    def fault(self, channel: str) -> dict[str, Any] | None:
+        """The persisted auto-pause of the last run ({'code', 'message', 'ts', 'params', ...}) or None."""
+        st = outreach.load_run_state(self.repo, channel)
+        return st if st.get("state") in ("fault", "interrupted") else None
+
+    def dismiss_fault(self, channel: str) -> None:
+        outreach.clear_run_state(self.repo, channel)
+        self.faultChanged.emit(channel)
+
+    def review_count(self, channel: str | None = None) -> int:
+        return int(self.repo.queue_counts(channel).get("needs_review", 0))
+
     # ---- counters / status line ----
     def limits(self, channel: str) -> outreach.Limits:
         return outreach.Limits.load(self.repo, channel).normalized()
 
+    def _time_kwargs(self) -> dict[str, Any]:
+        return {k: v for k, v in self.runner_kwargs.items() if k in ("clock", "tz")}
+
     def counters(self, channel: str) -> dict[str, int]:
-        """sent_today / cap / pending / failed for the header strip."""
+        """sent_today / cap / pending / failed for the header strip (per-account caps summed when accounts exist)."""
         r = self.runners.get(channel)
-        if r is None:
-            kw = {k: v for k, v in self.runner_kwargs.items() if k in ("clock", "tz")}
-            r = outreach.OutreachRunner(self.repo, channel, lambda *_: (False, "n/a"), **kw)
         counts = self.repo.queue_counts(channel)
+        kw = self._time_kwargs()
+        pool = r.pool if r is not None and r.pool is not None else None
+        if pool is None and self.runtime.has_accounts(channel):
+            pool = self.runtime.pool(channel)
+        if pool is not None:
+            now = kw.get("clock", time.time)()
+            return {"sent_today": pool.total_sent(now), "cap": pool.total_cap(now),
+                    "pending": counts.get("pending", 0), "failed": counts.get("failed", 0),
+                    "sent": counts.get("sent", 0), "needs_review": counts.get("needs_review", 0)}
+        if r is None:
+            r = outreach.OutreachRunner(self.repo, channel, lambda *_: (False, "n/a"), **kw)
         now = r.clock()
         return {"sent_today": r.sent_today(now), "cap": r.cap_today(now), "pending": counts.get("pending", 0),
-                "failed": counts.get("failed", 0), "sent": counts.get("sent", 0)}
+                "failed": counts.get("failed", 0), "sent": counts.get("sent", 0),
+                "needs_review": counts.get("needs_review", 0)}
 
     def status_text(self, channel: str) -> str:
         st = self.states[channel]
@@ -152,13 +193,20 @@ class OutreachController(QObject):
             left = max(0, round(st.wait_until - time.monotonic()))
             return f"Waiting for a scheduled message ({_dur(left)})"
         if st.current:
-            return f"Sending to {st.current}…"
+            via = f" via {st.account}" if st.account else ""
+            return f"Sending to {st.current}{via}…"
         return "Starting…"
 
     # ---- control ----
-    def can_start(self, channel: str) -> tuple[bool, str]:
+    def can_start(self, channel: str, pool: Any = None) -> tuple[bool, str]:
         if self.repo.queue_counts(channel).get("pending", 0) == 0:
             return False, "There is nothing to send: the queue has no pending messages."
+        if pool is not None:
+            if not pool.accounts:
+                return False, f"Set up a {CHANNEL_NAME[channel]} account first."
+            if not any(u["usable"] for u in pool.usage()):
+                return False, f"No {CHANNEL_NAME[channel]} account can send right now ({pool.describe_unavailable()})."
+            return True, ""
         if self.runtime.has_send_override(channel):      # tests / custom senders manage their own connection
             return True, ""
         if channel == "email" and not email_auth.list_accounts(self.repo):
@@ -171,21 +219,40 @@ class OutreachController(QObject):
                 return False, "WhatsApp isn't connected. Open Settings > WhatsApp and scan the QR code."
         return True, ""
 
-    def start(self, channel: str) -> tuple[bool, str]:
+    def start(self, channel: str, *, max_messages: int | None = None, accounts: list[str] | None = None,
+              rotate: bool | None = None, campaign_id: int | None = None, limits: outreach.Limits | None = None,
+              source: str = "manual", schedule_run_id: int | None = None) -> tuple[bool, str]:
+        """Start a guarded run. ``max_messages`` = "send next N"; ``accounts`` = account ids to use (None = the
+        active/default one, or all of them when rotation is on)."""
         if self.is_active(channel):
             return False, "Already running."
-        ok, msg = self.can_start(channel)
+        kw = dict(self.runner_kwargs)
+        pool = None
+        if channel == "whatsapp" and not self.runtime.has_send_override(channel) and self.runtime.has_accounts(channel):
+            self.runtime.whatsapp_session().start()      # saved logins reconnect now; the sender waits for them
+        if self.runtime.has_accounts(channel):
+            pool = self.runtime.pool(channel, accounts, rotate, limits)
+        ok, msg = self.can_start(channel, pool)
         if not ok:
             return False, msg
         send_fn = self.runtime.send_fn(channel)        # GUI thread: creates the sender / starts the session
-        runner = outreach.OutreachRunner(self.repo, channel, send_fn, **self.runner_kwargs)
+        params = {"max_messages": max_messages, "accounts": accounts, "rotate": bool(pool.rotate) if pool else False,
+                  "campaign_id": campaign_id, "source": source}
+        if limits is not None:
+            kw["limits"] = limits
+        runner = outreach.OutreachRunner(self.repo, channel, send_fn, pool=pool, max_messages=max_messages,
+                                         campaign_id=campaign_id, run_params=params, **kw)
         w = RunnerWorker(runner)
         w.events.connect(lambda name, payload, ch=channel: self._on_event(ch, name, payload))
         w.error.connect(lambda msg, ch=channel: self._on_crash(ch, msg))
         w.finished.connect(lambda ch=channel, ww=w: self._thread_done(ch, ww))
         self.runners[channel] = runner
         self.workers[channel] = w
-        self.states[channel] = ChannelState(state="running")
+        self.states[channel] = ChannelState(state="running", max_messages=max_messages, source=source,
+                                            schedule_run_id=schedule_run_id, run_params=params)
+        # the user (or their schedule) explicitly starts a new run: the previous fault banner is done with
+        outreach.clear_run_state(self.repo, channel)
+        self.faultChanged.emit(channel)
         self.stateChanged.emit(channel)
         w.start()
         self.statusChanged.emit(channel)
@@ -213,16 +280,18 @@ class OutreachController(QObject):
 
     def stop_all(self, wait_ms: int = 5000) -> None:
         for ch, w in list(self.workers.items()):
-            if w.isRunning():
+            if w is not None and w.isRunning():
                 w.cancel()
         for w in list(self.workers.values()):
-            w.wait(wait_ms)
+            if w is not None:
+                w.wait(wait_ms)
 
     # ---- events (GUI thread) ----
     def _on_event(self, channel: str, name: str, p: dict) -> None:
         st = self.states[channel]
         if name == "sending":
             st.current = p.get("name") or ""
+            st.account = p.get("account") or ""
             st.waiting_reason = ""
         elif name == "sent":
             st.sent += 1
@@ -232,24 +301,45 @@ class OutreachController(QObject):
             st.failed += 1
             st.current = ""
             st.last_error = str(p.get("error") or "")
+        elif name == "needs_review":
+            st.needs_review += 1
+            st.current = ""
+            self.reviewChanged.emit()
+        elif name == "needs_review_found":
+            self.reviewChanged.emit()
         elif name == "skipped":
             st.skipped += 1
         elif name == "waiting":
             st.waiting_reason = str(p.get("reason") or "")
             st.wait_until = time.monotonic() + float(p.get("seconds") or 0)
             st.current = ""
+        elif name == "auto_paused":
+            st.pause_code = str(p.get("code") or "")
+            st.message = str(p.get("message") or "")
+            self.runtime.notify("Sending paused", st.message, "danger")
+        elif name == "account_paused":
+            self.runtime.notify("An account was paused", str(p.get("message") or p.get("code") or ""), "warning")
         elif name == "finished":
             st.reason = str(p.get("reason") or "")
             st.message = str(p.get("message") or "")
+            st.pause_code = str(p.get("code") or st.pause_code or "")
             st.waiting_reason = ""
-        if name in ("sent", "failed", "skipped", "sending"):
+        if name in ("sent", "failed", "skipped", "sending", "needs_review"):
             self.queueChanged.emit()
         self.statusChanged.emit(channel)
 
     def _on_crash(self, channel: str, msg: str) -> None:
         st = self.states[channel]
         st.reason, st.message = "error", f"Stopped because of an error: {msg}"
-        self.ctx.toast(st.message, "danger")
+        st.pause_code = "unexpected_error"
+        try:   # anything left in 'sending' MAY have gone out: it is recovered as needs_review, never retried
+            outreach.save_run_state(self.repo, channel, {
+                "state": "fault", "code": "unexpected_error", "message": st.message,
+                "ts": outreach.utc_str(time.time()), "params": st.run_params})
+            self.faultChanged.emit(channel)
+        except Exception:  # noqa: BLE001
+            log.exception("could not persist the crash state")
+        self.runtime.notify("Sending stopped", st.message, "danger")
 
     def _thread_done(self, channel: str, w: RunnerWorker) -> None:
         st = self.states[channel]
@@ -262,15 +352,28 @@ class OutreachController(QObject):
         if reason == "cancelled" and not msg:
             msg = "Stopped"
         st.reason, st.message, st.state = reason, msg, "finished"
+        if r is not None and r.pause_code:
+            st.pause_code = r.pause_code
         st.waiting_reason = ""
         st.current = ""
         self.runtime.scheduler.note_finished(channel, reason)
+        if st.schedule_run_id is not None:
+            status = ("paused" if reason in ("aborted", "channel_unavailable", "error") else
+                      "cancelled" if reason == "cancelled" else "done")
+            try:
+                self.runtime.scheduler.finish_run(st.schedule_run_id, status, st.sent, st.failed, st.skipped,
+                                                  msg if status != "done" or reason != "queue_empty" else "")
+                self.runtime.schedulesChanged.emit()
+            except Exception:  # noqa: BLE001
+                log.exception("could not finish the schedule run")
         if self.workers.get(channel) is w:
             self.workers.pop(channel, None)
         w.deleteLater()
         self.stateChanged.emit(channel)
         self.statusChanged.emit(channel)
         self.queueChanged.emit()
+        self.faultChanged.emit(channel)
+        self.reviewChanged.emit()
         self.runFinished.emit(channel, reason, msg)
 
 
@@ -289,6 +392,8 @@ class Runtime(QObject):
     """Owns the shared WhatsApp session, the controller and the scheduler for one AppContext."""
     whatsappStatusChanged = Signal(str)
     watchFinished = Signal(int)                # number of new leads found by a background-watch run
+    schedulesChanged = Signal()                # a schedule was created / edited / ran / finished
+    accountsChanged = Signal(str)              # channel - account list / status / rotation changed
 
     def __init__(self, ctx, session_factory: Callable[[], Any] | None = None,
                  sender_factory: Callable[[Any], Any] | None = None,
@@ -308,13 +413,38 @@ class Runtime(QObject):
         self._watch_worker = None
         self._watch_scrapers: list[Any] = []
         self.panels: list[Any] = []            # WhatsApp panels holding a view on the shared page
+        self.clock = clock
+        self.tz = tz
+        # crash recovery FIRST: anything left in 'sending' may have been delivered -> needs_review, never retried
+        self.recovered: list[int] = []
+        try:
+            self.recovered = outreach.recover_interrupted(self.repo)
+        except Exception:  # noqa: BLE001
+            log.exception("startup recovery failed")
         self.controller = OutreachController(ctx, self, runner_kwargs, self)
-        self.scheduler = Scheduler(self.repo, clock, tz, self._auto_resume, self.start_watch)
+        self.scheduler = Scheduler(self.repo, clock, tz, self._auto_resume, self.start_watch,
+                                   schedule_fn=self._start_schedule)
         self.timer = QTimer(self)
         self.timer.setInterval(TICK_MS)
         self.timer.timeout.connect(self.tick)
         if autostart_timer:
             self.timer.start()
+            QTimer.singleShot(4000, self.tick)   # catch a schedule that came due while LeadGen was closed
+
+    # ---- notifications (persistent banners are drawn by the Outreach page from the DB state) ----
+    def notify(self, title: str, message: str, kind: str = "warning") -> None:
+        try:
+            self.ctx.toast(f"{title}: {message}", kind, timeout=12000)
+            tray = getattr(self.ctx, "tray", None)
+            if tray is not None:
+                tray.notify(title, message)
+            else:
+                win = getattr(self.ctx, "window", None)
+                if win is not None:
+                    from PySide6.QtWidgets import QApplication
+                    QApplication.alert(win, 0)
+        except Exception:  # noqa: BLE001
+            log.exception("notification failed")
 
     # ---- WhatsApp (lazy, ONE session per process) ----
     def has_session(self) -> bool:
@@ -329,6 +459,9 @@ class Runtime(QObject):
                 from ..services.whatsapp import WhatsAppSession
                 self._session = WhatsAppSession(self)
             self._session.statusChanged.connect(self.whatsappStatusChanged)
+            acc_sig = getattr(self._session, "accountsChanged", None)
+            if acc_sig is not None:
+                acc_sig.connect(lambda: self.accountsChanged.emit("whatsapp"))
         return self._session
 
     def whatsapp_status(self) -> str:
@@ -391,9 +524,105 @@ class Runtime(QObject):
             return "attention", f"{default.email} needs you to sign in again"
         return "connected", f"Sending as {default.email}"
 
+    # ---- accounts (both channels) ----
+    def account_status(self, channel: str, account_id: str) -> str | None:
+        """Live state of one account ('connected', 'qr', 'logged_out', ...) or None to use the stored status."""
+        if channel != "whatsapp":
+            return None
+        sess = self._session
+        if sess is None:
+            return "disconnected" if not self.has_send_override(channel) else None
+        acc_fn = getattr(sess, "account", None)
+        if acc_fn is None:
+            return None
+        try:
+            a = acc_fn(int(account_id))
+        except (TypeError, ValueError):
+            return None
+        state = (a or {}).get("state") or "logged_out"
+        if state == "logged_out" and getattr(sess, "_started_boot", False) and                 (paths.wa_accounts_dir() / str(account_id) / "creds.json").is_file():
+            return "starting"          # engine booting: the saved login is being reconnected right now
+        return state
+
+    def accounts(self, channel: str) -> list[acct_mod.AccountInfo]:
+        return acct_mod.load_accounts(self.repo, channel, self.account_status)
+
+    def has_accounts(self, channel: str) -> bool:
+        try:
+            return bool(self.accounts(channel))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def rotate_enabled(self, channel: str) -> bool:
+        if channel == "whatsapp":
+            return (self.repo.get_setting("wa.send_mode", "active") or "active") == "rotate"
+        return (self.repo.get_setting(EMAIL_ROTATE_KEY, "0") or "0") == "1"
+
+    def set_rotate(self, channel: str, on: bool) -> None:
+        if channel == "whatsapp":
+            sess = self._session
+            if sess is not None and hasattr(sess, "set_send_mode"):
+                sess.set_send_mode("rotate" if on else "active")
+            else:
+                self.repo.set_setting("wa.send_mode", "rotate" if on else "active")
+        else:
+            self.repo.set_setting(EMAIL_ROTATE_KEY, "1" if on else "0")
+        self.accountsChanged.emit(channel)
+
+    def switch_account(self, channel: str, account_id: str) -> None:
+        """Make this the account used for single-account sends (WhatsApp: 'active', Email: 'default')."""
+        if channel == "whatsapp":
+            sess = self._session
+            if sess is not None and hasattr(sess, "set_active"):
+                sess.set_active(int(account_id))
+            else:
+                self.repo.set_active_wa_account(int(account_id))
+        else:
+            email_auth.set_default_account(account_id, self.repo)
+            self.ctx.settingsChanged.emit("email_accounts")
+        self.accountsChanged.emit(channel)
+
+    def logout_account(self, channel: str, account_id: str) -> None:
+        """WhatsApp: log out and delete ONLY that account's login folder. Email: forget the saved password/token
+        (the account stays in the list and asks to sign in again)."""
+        if channel == "whatsapp":
+            self.whatsapp_session().logout_account(int(account_id))
+        else:
+            email_auth.delete_secret(account_id)
+            email_auth.set_status(account_id, email_auth.STATUS_REAUTH, self.repo)
+            self.ctx.settingsChanged.emit("email_accounts")
+        self.accountsChanged.emit(channel)
+
+    def remove_account(self, channel: str, account_id: str) -> None:
+        if channel == "whatsapp":
+            self.whatsapp_session().remove_account(int(account_id))
+        else:
+            email_auth.remove_account(account_id, self.repo)
+            self.ctx.settingsChanged.emit("email_accounts")
+        self.accountsChanged.emit(channel)
+
+    def pool(self, channel: str, accounts: list[str] | None = None, rotate: bool | None = None,
+             limits: outreach.Limits | None = None) -> acct_mod.AccountPool:
+        kw = self.controller._time_kwargs() if hasattr(self, "controller") else {}
+        rot = self.rotate_enabled(channel) if rotate is None else rotate
+        return acct_mod.AccountPool.build(self.repo, channel, accounts, rot, self.account_status, limits,
+                                          kw.get("clock", self.clock), kw.get("tz", self.tz))
+
+    def preflight(self, channel: str, n: int = 0, accounts: list[str] | None = None, rotate: bool | None = None,
+                  campaign_id: int | None = None, limits: outreach.Limits | None = None):
+        from ..services.preflight import build_preflight
+        kw = self.controller._time_kwargs()
+        rot = self.rotate_enabled(channel) if rotate is None else rotate
+        return build_preflight(self.repo, channel, n, accounts=accounts, rotate=rot, campaign_id=campaign_id,
+                               limits=limits, status_fn=self.account_status, clock=kw.get("clock", self.clock),
+                               tz=kw.get("tz", self.tz))
+
     # ---- scheduler ----
     def tick(self) -> dict[str, Any]:
-        return self.scheduler.tick()
+        out = self.scheduler.tick()
+        if out.get("schedules"):
+            self.schedulesChanged.emit()
+        return out
 
     def _auto_resume(self, channel: str) -> bool:
         if self.controller.is_active(channel):
@@ -402,6 +631,41 @@ class Runtime(QObject):
         if ok:
             self.ctx.toast(f"{CHANNEL_NAME[channel]} sending resumed automatically", "info")
         return ok
+
+    def _start_schedule(self, row: Any, run_id: int, late: bool) -> tuple[bool, str]:
+        """Scheduler callback: same guarded path as a manual run (pre-flight, history window, caps, auto-pause)."""
+        channel = row["channel"]
+        name = row["name"]
+        if self.controller.is_active(channel):
+            reason = f"Another {CHANNEL_NAME[channel]} run is already active."
+            self.notify(f"Schedule '{name}' did not run", reason, "warning")
+            return False, reason
+        if channel == "whatsapp" and not self.has_send_override(channel):
+            try:
+                self.whatsapp_session().start()          # make sure saved logins are connecting
+            except Exception:  # noqa: BLE001
+                log.exception("could not start the WhatsApp session for a schedule")
+        kw = self.controller._time_kwargs()
+        now = kw.get("clock", self.clock)()
+        plan = schedule_exec.prepare_run(self.repo, row, now=now, tz=kw.get("tz", self.tz),
+                                         status_fn=self.account_status)
+        if not plan.ok:
+            self.notify(f"Schedule '{name}' did not run", plan.reason, "warning")
+            return False, plan.reason
+        ok, msg = self.controller.start(channel, max_messages=plan.max_messages, accounts=plan.accounts,
+                                        rotate=plan.rotate, campaign_id=plan.campaign_id, limits=plan.limits,
+                                        source="schedule", schedule_run_id=run_id)
+        if not ok:
+            self.notify(f"Schedule '{name}' did not run", msg, "warning")
+            return False, msg
+        self.ctx.toast(f"Schedule '{name}' started: up to {plan.max_messages} {CHANNEL_NAME[channel]} messages",
+                       "info", timeout=6000)
+        return True, ""
+
+    def run_schedule_now(self, schedule_id: int) -> tuple[bool, str]:
+        ok, reason, _ = self.scheduler.run_now(schedule_id)
+        self.schedulesChanged.emit()
+        return ok, reason
 
     def start_watch(self) -> bool:
         """Re-run the saved searches of the active project on a worker. False if busy / nothing to run."""

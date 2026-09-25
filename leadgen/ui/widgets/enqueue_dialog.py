@@ -33,13 +33,15 @@ class _PreviewCard(QFrame):
 class EnqueueDialog(StyledDialog):
     planned = Signal(dict)      # test hook: last plan received
 
-    def __init__(self, ctx, lead_ids: list[int], parent: QWidget | None = None, channel: str | None = None) -> None:
+    def __init__(self, ctx, lead_ids: list[int], parent: QWidget | None = None, channel: str | None = None,
+                 allow_resend: bool = False) -> None:
         n = len(lead_ids)
         super().__init__(parent, "Add to outreach queue",
                          f"{n:,} lead{'s' if n != 1 else ''} selected. Messages are written now, so what you see "
                          "here is exactly what will be sent.", "send", width=640)
         self.ctx = ctx
         self.lead_ids = [int(i) for i in lead_ids]
+        self.allow_resend = bool(allow_resend)   # the user chose to message already-contacted leads again
         self.plan: dict[str, Any] | None = None
         self._token = 0
         self._busy = False
@@ -133,7 +135,7 @@ class EnqueueDialog(StyledDialog):
         token = self._token
         ch, body, subject = self.channel, self.body.toPlainText(), self.subject.text()
         self.ok_btn.setEnabled(False)
-        self.ctx.run(queue_view.plan_enqueue, self.ctx.repo, self.lead_ids, ch, False, 3, body, subject,
+        self.ctx.run(queue_view.plan_enqueue, self.ctx.repo, self.lead_ids, ch, self.allow_resend, 3, body, subject,
                      on_result=lambda plan, t=token: self._got_plan(t, plan),
                      on_error=lambda msg: self.summary.setText(msg))
 
@@ -205,7 +207,7 @@ class EnqueueDialog(StyledDialog):
             if name:
                 cid = repo.create_campaign(name, ch, tid, project, "active")
             return outreach.enqueue(repo, self.lead_ids, ch, template_id=tid, body=body, subject=subject,
-                                    campaign_id=cid, project_id=project)
+                                    campaign_id=cid, project_id=project, allow_resend=self.allow_resend)
 
         def done(counts: dict[str, int]) -> None:
             self.result_counts = counts

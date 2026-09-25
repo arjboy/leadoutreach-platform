@@ -89,6 +89,8 @@ def build_preflight(repo: Any, channel: str, n: int = 0, *, accounts: list[str] 
         elif pf.caps_remaining <= 0:
             pf.blockers.append("Every selected account has reached today's daily limit.")
         for u in usage:
+            if u["usable"] and u["status"] in ("starting", "connecting"):
+                pf.warnings.append(f"{u['label']} is still connecting; the first send waits for it (up to 45 s).")
             if u["usable"] and u["capped"]:
                 pf.warnings.append(f"{u['label']} already reached its daily limit and will be skipped.")
             elif not u["usable"]:

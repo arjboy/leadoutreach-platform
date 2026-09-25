@@ -244,11 +244,25 @@ def create(ctx) -> OutreachPage:
 # ---------------------------------------------------------------------------
 # Leads -> queue hook
 # ---------------------------------------------------------------------------
-def open_enqueue(ctx, lead_ids: list[int], run: bool = True) -> EnqueueDialog | None:
-    """Show the 'Add to outreach queue' dialog for these leads. With ``run=False`` return it un-shown (tests)."""
+def open_enqueue(ctx, lead_ids: list[int], run: bool = True, check: bool | None = None) -> EnqueueDialog | None:
+    """Show the 'Add to outreach queue' dialog for these leads. With ``run=False`` return it un-shown (tests).
+
+    Before the dialog, leads we already reached out to (any channel / project / account) trigger the
+    'already outreached' warning: the user removes them from the queue (default) or explicitly keeps them."""
     if not lead_ids:
         return None
-    dlg = EnqueueDialog(ctx, list(lead_ids), getattr(ctx, "window", None))
+    lead_ids = list(lead_ids)
+    allow_resend = False
+    if check if check is not None else run:
+        from ..widgets.history_warning_dialog import check_before_queueing
+        res = check_before_queueing(ctx, lead_ids, getattr(ctx, "window", None))
+        if res is None:
+            return None
+        lead_ids, allow_resend = res
+        if not lead_ids:
+            ctx.toast("Every selected lead was already contacted, so nothing was added.", "info")
+            return None
+    dlg = EnqueueDialog(ctx, lead_ids, getattr(ctx, "window", None), allow_resend=allow_resend)
     dlg.accepted.connect(lambda d=dlg: enqueued(ctx, d))
     if run:
         dlg.exec()
