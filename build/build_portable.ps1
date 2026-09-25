@@ -12,7 +12,8 @@ Output: dist\LeadGen\<exe>, dist\LeadGen-portable-<version>[-dev].zip. Data dir 
 first run; the zip never contains a data\ folder. Version comes from the VERSION file.
 Publisher metadata: company "Arth", product "LeadGen". No e-mail address in any binary metadata.
 Optional Google sign-in client: if build\oauth_client.json exists (gitignored, never committed, never in a source
-zip) it is validated (must be a Google "Desktop app" client) and bundled as leadgenesources\oauth_client.json.
+zip) it is validated (must be a Google "Desktop app" client) and bundled as leadgen
+esources\oauth_client.json.
 Not required; dev builds without it work (users import their own client or use SMTP). See docs\GOOGLE_OAUTH_SETUP.md.
 Optional signing (off by default): env LEADGEN_SIGN_THUMBPRINT (signtool /sha1) - see docs\INSTALL.md.
 #>
@@ -34,6 +35,10 @@ if ($Channel -eq "release") {
   if ($pk -notmatch 'PUBLIC_KEY_B64\s*=\s*"([^"]+)"') {
     throw "RELEASE BUILD REFUSED: PUBLIC_KEY_B64 in leadgen\licensing\pubkey.py is empty. Embed the production Ed25519 public key (and SERVER_URL) first; the app would fail closed otherwise."
   }
+  if ($pk -notmatch 'MANIFEST_PUBKEY_B64\s*=\s*"([^"]+)"') { throw "RELEASE BUILD REFUSED: MANIFEST_PUBKEY_B64 in leadgen\licensing\pubkey.py is empty (a frozen release fails closed with no_manifest). Run build\make_manifest.py --new-key first." }
+  $manifestPub = $Matches[1]
+  $manifestKey = Join-Path $root "build\release_manifest.key"
+  if (-not (Test-Path $manifestKey)) { throw "RELEASE BUILD REFUSED: build\release_manifest.key (private manifest signing key) not found." }
   if ($pk -match 'SERVER_URL\s*=\s*"https://([^"/]+)') { $srvHost = $Matches[1] } else { throw "RELEASE BUILD REFUSED: SERVER_URL in leadgen\licensing\pubkey.py must be an https:// address." }
   if ($srvHost -match '\.invalid$') { throw "RELEASE BUILD REFUSED: SERVER_URL in leadgen\licensing\pubkey.py is still the .invalid placeholder. Set the deployed license server address." }
 }
@@ -127,7 +132,7 @@ $tocText = Get-Content $toc -Raw
 $missing = $required | Where-Object { $tocText -notmatch [regex]::Escape("'" + $_ + "'") }
 if ($missing) { throw "Bundle is missing modules: $($missing -join ', ')" }
 $out = Join-Path $dist "LeadGen"
-Move-Item (Join-Path $dist $exeBase) $out
+if ($exeBase -ne "LeadGen") { Move-Item (Join-Path $dist $exeBase) $out }  # release: PyInstaller already wrote dist\LeadGen
 
 # --- engine (node.exe + wa_engine + production node_modules)
 if (-not $SkipEngine) {
@@ -139,7 +144,8 @@ if (-not $SkipEngine) {
 # --- bundled Google OAuth client (optional; contents are never printed)
 if (Test-Path $oauthSrc) {
   $resDir = Get-ChildItem $out -Recurse -Filter "oauth_client.example.json" | Select-Object -First 1 | ForEach-Object { $_.DirectoryName }
-  if (-not $resDir) { throw "Cannot find leadgenesources in the bundle to place oauth_client.json" }
+  if (-not $resDir) { throw "Cannot find leadgen
+esources in the bundle to place oauth_client.json" }
   Copy-Item $oauthSrc (Join-Path $resDir "oauth_client.json") -Force
   "Bundled Google OAuth client -> $resDir\oauth_client.json"
 } else {
@@ -156,6 +162,15 @@ if ($env:LEADGEN_SIGN_THUMBPRINT) {
   $st = (Get-Command signtool.exe -ErrorAction Stop).Source
   & $st sign /sha1 $env:LEADGEN_SIGN_THUMBPRINT /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 (Join-Path $out "$exeBase.exe")
   if ($LASTEXITCODE) { throw "signing failed" }
+}
+
+# --- signed integrity manifest (release only). MUST be the LAST step that touches the exe (after signing):
+#     any later change to LeadGen.exe / runtime DLL invalidates it and the release exe then fails closed.
+if ($Channel -eq "release") {
+  $mo = & $py (Join-Path $root "build\make_manifest.py") --sign-key $manifestKey --root $out --frozen "$exeBase.exe"
+  if ($LASTEXITCODE) { throw "manifest generation failed" }
+  if (-not ($mo -match [regex]::Escape($manifestPub))) { throw "build\release_manifest.key does not match MANIFEST_PUBKEY_B64 in pubkey.py - the built app would refuse to start." }
+  $mo | Where-Object { $_ -notmatch "MANIFEST_PUBKEY" }
 }
 
 # --- zip (defensive: never ship a data folder)

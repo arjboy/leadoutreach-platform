@@ -29,11 +29,25 @@ class IntegrityResult:
     bad_files: list = field(default_factory=list)
 
 
+def _is_frozen() -> bool:
+    return bool(getattr(sys, "frozen", False))
+
+
+def frozen_patterns() -> tuple:
+    """What a PyInstaller build can hash: our modules live as bytecode INSIDE the exe (no loose .py files), so the
+    exe itself is the critical file, plus the Python runtime DLL and stdlib zip it loads. Paths relative to the exe dir."""
+    return (Path(sys.executable).name, "_internal/python*.dll", "_internal/base_library.zip")
+
+
 def app_root() -> Path:
+    if _is_frozen():
+        return Path(sys.executable).resolve().parent
     return Path(__file__).resolve().parents[2]
 
 
 def default_manifest_path() -> Path:
+    if _is_frozen():
+        return app_root() / MANIFEST_NAME
     return Path(__file__).resolve().parent / MANIFEST_NAME
 
 

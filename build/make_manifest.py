@@ -25,7 +25,8 @@ def main() -> int:
     ap.add_argument("--sign-key", required=True)
     ap.add_argument("--new-key", action="store_true")
     ap.add_argument("--pattern", action="append")
-    ap.add_argument("--out", default=str(integrity.default_manifest_path()))
+    ap.add_argument("--out", default=None, help="default: leadgen/licensing/integrity_manifest.json (source) or <root>/integrity_manifest.json with --frozen")
+    ap.add_argument("--frozen", metavar="EXE_NAME", help="PyInstaller layout: hash EXE_NAME + runtime DLL + base_library.zip under --root; manifest goes next to the exe")
     a = ap.parse_args()
     kf = Path(a.sign_key)
     if not kf.exists():
@@ -36,10 +37,17 @@ def main() -> int:
     priv = Ed25519PrivateKey.from_private_bytes(base64.b64decode(kf.read_text().strip()))
     pub = priv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
     print("MANIFEST_PUBKEY_B64 =", base64.b64encode(pub).decode())
-    m = integrity.build_manifest(Path(a.root), tuple(a.pattern or integrity.DEFAULT_PATTERNS), priv.sign)
+    pats = tuple(a.pattern or integrity.DEFAULT_PATTERNS)
+    if a.frozen:
+        pats = (a.frozen, "_internal/python*.dll", "_internal/base_library.zip")
+    out = a.out or str(Path(a.root) / integrity.MANIFEST_NAME if a.frozen else integrity.default_manifest_path())
+    m = integrity.build_manifest(Path(a.root), pats, priv.sign)
+    if a.frozen and len(m["files"]) < 3:
+        print("frozen manifest found too few files: " + ",".join(m["files"]), file=sys.stderr)
+        return 3
     import json
-    Path(a.out).write_text(json.dumps(m, indent=1), encoding="utf-8")
-    print(f"signed {len(m['files'])} files -> {a.out}")
+    Path(out).write_text(json.dumps(m, indent=1), encoding="utf-8")
+    print(f"signed {len(m['files'])} files -> {out}")
     return 0
 
 

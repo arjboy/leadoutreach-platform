@@ -14,3 +14,7 @@ engine/
 # Owner Google OAuth client (secret-bearing, bundled into release builds only)
 build/oauth_client.json
 leadgen/resources/oauth_client.json
+
+# Private manifest signing key (back it up offline; losing it means re-embedding a new public key)
+build/release_manifest.key
+*.key

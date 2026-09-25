@@ -34,7 +34,7 @@ both then sign their outputs with SHA-256 and a timestamp. Azure Trusted Signing
 
 **Release fails closed:** `build_portable.ps1 -Channel release` aborts while `PUBLIC_KEY_B64` in
 `leadgen/licensing/pubkey.py` is empty. Before the first release: embed the production public key(s) and `SERVER_URL`,
-generate the integrity manifest (`build/make_manifest.py`, see `build/compile_notes.md`), then build.
+build with `-Channel release`, which signs the integrity manifest itself (needs `build/release_manifest.key`; see `docs/LICENSING.md`), then run `builderify_release.ps1`.
 
 Note: the dev channel currently only marks the build (env var, title, file name). The license gate itself is wired
 into the app by the licensing/startup work (milestone O); it must honour `LEADGEN_CHANNEL=dev` to skip the gate.

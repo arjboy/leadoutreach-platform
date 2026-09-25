@@ -14,7 +14,7 @@ import os
 import sys
 
 PUBLIC_KEY_B64 = "CmACA8N/esvefIELQYmfy/4tJc+56VZjeVs3c70xVbY="   # production Ed25519 public key (safe to publish)
-MANIFEST_PUBKEY_B64 = ""       # release-manifest signing key; empty => falls back to PUBLIC_KEY_B64
+MANIFEST_PUBKEY_B64 = "YqLpfQNitvpzYNs6paTeFdcw/4NpnInGiMmu1KGmHWE="   # release-manifest verify key (private half: build/release_manifest.key, never committed)
 SERVER_URL = "https://leadgen-license.leadgen-license-worker.workers.dev"
 
 

@@ -25,8 +25,8 @@ Check (Test-Path $exe) "$exeName present in zip"
 Check (-not (Test-Path (Join-Path $app "data"))) "zip has no data folder"
 Check (Test-Path (Join-Path $app "engine\node\node.exe")) "engine\node\node.exe bundled"
 Check (Test-Path (Join-Path $app "engine\wa_engine\bridge.js")) "engine\wa_engine\bridge.js bundled"
-$bad = @(Get-ChildItem $app -Recurse -File -Include *.db, *.sqlite, license.dat, oauth_client.json -ErrorAction SilentlyContinue)
-Check ($bad.Count -eq 0) "no owner data files (*.db, license.dat, oauth_client.json) in zip"
+$bad = @(Get-ChildItem $app -Recurse -File -Include *.db, *.sqlite, license.dat -ErrorAction SilentlyContinue)
+Check ($bad.Count -eq 0) "no owner data files (*.db, license.dat) in zip"
 
 function Snap($p) { if (Test-Path $p) { Get-ChildItem $p -Recurse -File -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName } }
 $roots = @($env:APPDATA, $env:LOCALAPPDATA) | ForEach-Object { Join-Path $_ "LeadGen" }

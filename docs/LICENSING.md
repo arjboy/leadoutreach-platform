@@ -137,3 +137,26 @@ not through us, and that the app checks the license server for updates and annou
 - Reference-server rate limits are in-memory; production must use its platform's limits plus the
   persisted failure counters.
 - Hardware replacement of 3+ components at once needs a support reset.
+
+
+## Release build: integrity manifest and verification
+
+A frozen (PyInstaller) build has no loose `.py` files: our modules are bytecode inside `LeadGen.exe`. The source-tree
+manifest (`leadgen/licensing/*.py`, ...) would therefore report every file `missing`. For frozen builds the manifest
+instead hashes what does exist on disk: `LeadGen.exe` (which contains all our bytecode, including the licensing
+modules and the embedded keys), `_internal/python*.dll` and `_internal/base_library.zip`. It sits next to the exe as
+`integrity_manifest.json`, signed with the private key `build/release_manifest.key` (Ed25519; public half embedded as
+`MANIFEST_PUBKEY_B64`). A frozen build with no/invalid/mismatching manifest fails closed.
+
+Trade-offs, stated plainly: this detects a modified exe or runtime (any byte), not which module changed, and
+it is not a defence against an attacker who patches the exe AND replaces the embedded manifest public key with their own
+plus re-signs (the exe is unsigned unless Authenticode signing is used). Any change to the exe after
+`build_portable.ps1` writes the manifest (including Authenticode signing done later by hand) invalidates it: sign inside
+the build (`LEADGEN_SIGN_THUMBPRINT`) and the manifest is generated after that. Back up `build/release_manifest.key`
+offline (it is gitignored); if lost, generate a new key (`make_manifest.py --new-key`), embed the new public key and
+rebuild; already-installed copies keep working, they carry their own key.
+
+`builderify_release.ps1` repeats the release checks (metadata, bundled OAuth client, manifest, secret scan, activation
+prompt, garbage key, env-var switch attempts, tamper, missing manifest). A live activation with a real key is done by
+hand: generate a throwaway key in the admin dashboard, activate in a copy of the folder, restart, then try the same key
+with a different computer fingerprint (expect `key_already_used`), and revoke the key afterwards.
