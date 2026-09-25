@@ -92,7 +92,8 @@ class MiniBars(QWidget):
                 t = datetime.fromisoformat(self._data[i][0]).strftime("%d %b").lstrip("0")
             except ValueError:
                 t = self._data[i][0]
-            p.drawText(QRectF(x - 20 + slot / 2, self.height() - 14, 40, 14), Qt.AlignmentFlag.AlignCenter, t)
+            cx = min(max(x + slot / 2, 22), self.width() - 22)
+            p.drawText(QRectF(cx - 22, self.height() - 14, 44, 14), Qt.AlignmentFlag.AlignCenter, t)
         p.end()
 
 

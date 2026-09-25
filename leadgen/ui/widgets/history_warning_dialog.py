@@ -20,7 +20,7 @@ from .base import button, hbox, label
 from .dialogs import StyledDialog
 
 COLS = ("Remove", "Lead", "Phone / email", "Channel", "Last contacted", "Account", "Campaign")
-WIDTHS = (74, 0, 170, 96, 190, 130, 150)
+WIDTHS = (64, 0, 150, 84, 140, 110, 150)
 CHANNEL_NAME = {"whatsapp": "WhatsApp", "email": "Email"}
 
 
@@ -135,7 +135,7 @@ class HistoryWarningDialog(StyledDialog):
         super().__init__(parent or getattr(ctx, "window", None), plan.headline(),
                          "Ticked leads are REMOVED from this queue (the safe default). Untick a lead to message "
                          "them again. The list shows every earlier contact, on any channel, project or account.",
-                         "alert", "warning", width=940)
+                         "alert", "warning", width=1020)
         self.ctx, self.plan = ctx, plan
         self.all_ids = [int(i) for i in lead_ids]
         self.action: str | None = None
@@ -175,9 +175,9 @@ class HistoryWarningDialog(StyledDialog):
         self.model.dataChanged.connect(lambda *_: self._update())
         cancel = button("Cancel")
         cancel.clicked.connect(self.reject)
-        self.b_keep = button("Keep all & send again", "send")
+        self.b_keep = button("Keep all && send again", "send")
         self.b_keep.clicked.connect(self._keep_all)
-        self.b_remove = button(continue_text, "arrow-right", "primary")
+        self.b_remove = button(continue_text.replace("&", "&&"), "arrow-right", "primary")
         self.b_remove.clicked.connect(self._remove)
         self.buttons.insertWidget(1, cancel)
         self.buttons.addWidget(self.b_keep)

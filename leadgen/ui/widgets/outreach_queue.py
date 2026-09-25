@@ -17,10 +17,13 @@ from .empty_state import EmptyState
 from .topbar import SearchField
 
 PAGE = 200
-STATUS_ROLE = {"pending": "info", "sending": "warning", "sent": "success", "failed": "danger", "skipped": "neutral"}
-STATUS_LABEL = {"pending": "Pending", "sending": "Sending", "sent": "Sent", "failed": "Failed", "skipped": "Skipped"}
+STATUS_ROLE = {"pending": "info", "sending": "warning", "sent": "success", "failed": "danger", "skipped": "neutral",
+               "needs_review": "warning"}
+STATUS_LABEL = {"pending": "Pending", "sending": "Sending", "sent": "Sent", "failed": "Failed", "skipped": "Skipped",
+                "needs_review": "Needs review"}
 FILTERS = (("all", "All"), ("pending", "Pending"), ("sending", "Sending"), ("sent", "Sent"), ("failed", "Failed"),
-           ("skipped", "Skipped"))
+           ("skipped", "Skipped"),
+           ("needs_review", "Review"))
 # machine reasons written by the runner -> words
 NOTES = {
     "opted_out": "Lead opted out", "suppressed": "On the do-not-contact list", "lead_deleted": "Lead was deleted",
@@ -36,9 +39,10 @@ COLS = ("Lead", "Channel", "Status", "Campaign", "When", "Note")
 WIDTHS = (250, 112, 104, 150, 96, 0)
 
 
-def note_text(err: str | None) -> str:
+def note_text(err: str | None, code: str | None = None) -> str:
+    from ...services.reasons import reason_text
     e = (err or "").strip()
-    return NOTES.get(e, e)
+    return NOTES.get(e) or reason_text(code, e)
 
 
 class QueueModel(QAbstractTableModel):
@@ -117,10 +121,10 @@ class QueueModel(QAbstractTableModel):
         col = index.column()
         if role == Qt.ItemDataRole.DisplayRole:
             return (r["lead_name"] or "(deleted lead)", r["channel"].capitalize(), STATUS_LABEL.get(r["status"], ""),
-                    r["campaign_name"] or "", self.when(r), note_text(r["error"]))[col]
+                    r["campaign_name"] or "", self.when(r), note_text(r["error"], r["error_code"]))[col]
         if role == Qt.ItemDataRole.ToolTipRole:
             if col == 5 and r["error"]:
-                return note_text(r["error"])
+                return note_text(r["error"], r["error_code"])
             if col == 0:
                 return (r["body"] or "")[:400]
         if role == Qt.ItemDataRole.UserRole:
@@ -438,7 +442,7 @@ class QueuePanel(QWidget):
                                           self.campaign.currentData())
         total = sum(counts.values())
         self.filter._buttons["all"].setText(f"All {total:,}" if total else "All")
-        for k in ("pending", "sending", "sent", "failed", "skipped"):
+        for k in ("pending", "sending", "sent", "failed", "skipped", "needs_review"):
             n = counts.get(k, 0)
             self.filter._buttons[k].setText(f"{STATUS_LABEL[k]} {n:,}" if n else STATUS_LABEL[k])
         self._counts = counts

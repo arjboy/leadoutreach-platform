@@ -39,7 +39,9 @@ class _MessageCard(QFrame):
         body = " ".join((m.get("body") or "").split())
         if len(body) > 200:
             body = body[:197].rstrip() + "…"
-        lay.addWidget(label(body, None, wrap=True))
+        lb = label(body, None, wrap=True)
+        lb.setMinimumHeight(40 if len(body) > 80 else 20)
+        lay.addWidget(lb)
 
 
 class PreflightDialog(StyledDialog):

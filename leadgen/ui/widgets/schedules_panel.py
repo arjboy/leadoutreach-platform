@@ -121,6 +121,7 @@ class ScheduleEditor(StyledDialog):
         cl.addWidget(self.cron_edit)
         self.cron_hint = label("", "small", wrap=True)
         cl.addWidget(self.cron_hint)
+        self.cron_row.setMinimumHeight(72)
         self.content.addWidget(self.cron_row)
         self.preview = label("", "small", wrap=True)
         self.content.addWidget(self.preview)

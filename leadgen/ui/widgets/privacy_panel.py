@@ -65,7 +65,7 @@ class PrivacyPanel(QFrame):
         lb.addWidget(label(LIMITS_TEXT, "muted", wrap=True))
         col.addWidget(self.limits_box)
         lay.addLayout(col, 1)
-        self.toggle = button("", "chevron-up", "ghost", "sm")
+        self.toggle = button("Hide", "chevron-up", "ghost", "sm")
         self.toggle.setVisible(collapsible)
         self.toggle.clicked.connect(lambda: self.set_collapsed(not self.collapsed))
         lay.addWidget(self.toggle, 0, Qt.AlignmentFlag.AlignTop)

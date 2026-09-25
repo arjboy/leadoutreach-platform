@@ -404,7 +404,154 @@ if __name__ == "__main__":
     a = sys.argv[1] if len(sys.argv) > 1 else "docs/screens"
     o = sys.argv[2] if len(sys.argv) > 2 else None
     res = run(a, o)
+    res += run_o(a, o)
     if not o or "connected" in o:
         res += run_settings_connected(a, o)
     for p in res:
         print(p)
+
+
+def _seed_history(repo, info) -> dict:
+    """Sent-per-day history, failures, a needs-review item, prior contacts, two WhatsApp accounts, a schedule."""
+    from ..services import outreach
+    a1 = repo.add_wa_account("Sales phone")
+    a2 = repo.add_wa_account("Backup number")
+    repo.update_wa_account(a1, phone="919876543210", daily_cap=30)
+    repo.update_wa_account(a2, phone="919811122233", daily_cap=20)
+    repo.set_wa_status(a1, "connected")
+    repo.set_wa_status(a2, "logged_out")
+    repo.set_active_wa_account(a1)
+    ids = info["ids"]
+    for k, lid in enumerate(ids[26:28]):
+        pass
+    # 12 days of sends attributed to accounts
+    lead_rows = repo.list_queue("whatsapp", "sent", limit=500)
+    for k, it in enumerate(lead_rows):
+        day = k % 9
+        stamp = ts(60 * 24 * day + 30)
+        acct = str(a1 if k % 3 else a2)
+        repo._q("SELECT 1")
+        repo.db.conn().execute("UPDATE outreach_queue SET sent_at = ?, updated_at = ?, account_id = ? WHERE id = ?",
+                               (stamp, stamp, acct, it["id"]))
+        repo.add_contact(it["lead_id"], "whatsapp", repo.get_lead(it["lead_id"])["phone_norm"], acct, stamp, "sent",
+                         it["id"], it["campaign_id"], repo.get_lead(it["lead_id"])["project_id"])
+    pend = repo.list_queue("whatsapp", "pending", limit=6)
+    q1, q2 = pend[0]["id"], pend[1]["id"]
+    repo.set_queue_status(q1, "failed", "WhatsApp is limiting this account right now.", error_code="rate_limited",
+                          at=ts(35))
+    repo.claim_queue_item(q2, "att", str(a1), at=ts(120))
+    repo.interrupted_to_review("whatsapp", outreach.INTERRUPTED_MESSAGE)
+    outreach.save_run_state(repo, "whatsapp", {"state": "fault", "code": "rate_limited", "ts": ts(35),
+                                              "message": "WhatsApp is limiting this account right now.",
+                                              "params": {"max_messages": 20}})
+    from ..services import scheduler
+    sid = scheduler.Scheduler(repo).add_schedule(
+        name="Morning push", kind="weekly", time_hhmm="10:00", weekdays="0,1,2,3,4", channel="whatsapp", count=20,
+        source_mode="fresh", template_id=info["wa_t"], project_id=info["pa"], accounts=f'["{a1}","{a2}"]', rotate=1)
+    scheduler.Scheduler(repo).add_schedule(name="Weekly follow-up", kind="cron", cron_expr="30 15 * * 1,4",
+                                           channel="whatsapp", count=10, source_mode="queue")
+    repo.add_schedule_run(sid, ts(60 * 24 + 20), status="done", reason="")
+    repo.update_schedule_run(1, sent=18, failed=1, skipped=1, finished_at=ts(60 * 23))
+    repo.add_schedule_run(sid, ts(60 * 48 + 20), status="skipped",
+                          reason="Missed: LeadGen was not running at 10:00 (more than 60 min late)")
+    return {"a1": a1, "a2": a2, "sid": sid}
+
+
+def run_o(out_dir: str, only: str | None = None) -> list[Path]:
+    """Milestone O screens: status panel, banners, chips, privacy, pre-flight, warning dialog, schedules."""
+    from ..db.repo import Repo
+    from ..services import history_check
+    from .app import create_app
+
+    create_app()
+    out = Path(out_dir)
+    shots: list[Path] = []
+    tm = theme.manager()
+    tmp = tempfile.TemporaryDirectory(prefix="leadgen-o-shots-", ignore_cleanup_errors=True)
+    base = Path(tmp.name)
+    os.environ["LEADGEN_DATA_DIR"] = str(base / "data")
+    repo = Repo(base / "o.db")
+    info = seed(repo)
+    extra = _seed_history(repo, info)
+    try:
+        for mode in ("dark", "light"):
+            tm.set_mode(mode)
+            t = mode
+            ctx, win, rt = _window(repo, mode, connected=True)
+            win.resize(1440, 1700)
+            win.navigate("outreach")
+            page = win.pages["outreach"]
+            page.show_channel("whatsapp")
+            page.refresh_all()
+            _shot(win, ctx, out, f"{t}-populated-outreach-status-panel", shots, only)
+            page.privacy.set_collapsed(True)
+            win.resize(*SIZE)
+            _shot(win, ctx, out, f"{t}-populated-outreach-banners-collapsed-privacy", shots, only)
+            page.privacy.set_collapsed(False)
+            # pre-flight
+            from .widgets.preflight_dialog import PreflightDialog
+            dlg = PreflightDialog(ctx, "whatsapp", 10, [str(extra["a1"]), str(extra["a2"])], True)
+            dlg.show()
+            settle(ctx)
+            dlg.compute_now()
+            dlg.adjustSize()
+            pump(300)
+            shots.append(grab(dlg, out / f"{t}-populated-outreach-preflight-dialog.png"))
+            dlg.reject()
+            flush()
+            # already-outreached warning
+            from .widgets.history_warning_dialog import HistoryWarningDialog
+            ids = info["ids"][:16]
+            plan = history_check.build_plan(repo, ids)
+            if plan is not None:
+                w = HistoryWarningDialog(ctx, plan, ids)
+                w.show()
+                pump(300)
+                w.adjustSize()
+                pump(200)
+                shots.append(grab(w, out / f"{t}-populated-outreach-history-warning.png"))
+                w.reject()
+                flush()
+            # schedules
+            v = page.view("whatsapp")
+            v.show_section("schedules")
+            win.resize(1440, 1300)
+            v.schedules.refresh()
+            pump(200)
+            sb = page.scroll_area.verticalScrollBar()
+            sb.setValue(sb.maximum())
+            _shot(win, ctx, out, f"{t}-populated-outreach-schedules", shots, only)
+            sb.setValue(0)
+            ed = v.schedules.open_editor(extra["sid"], run=False)
+            ed.show()
+            pump(300)
+            ed.adjustSize()
+            shots.append(grab(ed, out / f"{t}-populated-outreach-schedule-editor.png"))
+            ed.kind.set_value("cron")
+            ed._kind_changed()
+            ed.cron_edit.setText("0 10 * * mon-fri")
+            pump(200)
+            ed.adjustSize()
+            shots.append(grab(ed, out / f"{t}-populated-outreach-schedule-cron-preview.png"))
+            ed.cron_edit.setText("61 * * * *")
+            pump(100)
+            shots.append(grab(ed, out / f"{t}-populated-outreach-schedule-cron-error.png"))
+            ed.reject()
+            flush()
+            # dashboard compact + settings about
+            win.resize(*SIZE)
+            win.navigate("dashboard")
+            pump(500)
+            sb = win.pages["dashboard"].scroll_area.verticalScrollBar()
+            sb.setValue(sb.maximum())
+            _shot(win, ctx, out, f"{t}-populated-dashboard-messaging", shots, only)
+            win.navigate("settings")
+            win.pages["settings"].show_section("about")
+            _shot(win, ctx, out, f"{t}-populated-settings-about-privacy", shots, only)
+            win.pages["settings"].show_section("general")
+            _shot(win, ctx, out, f"{t}-populated-settings-general-background", shots, only)
+            _close(ctx, win, rt)
+    finally:
+        repo.close()
+        tmp.cleanup()
+    return shots
