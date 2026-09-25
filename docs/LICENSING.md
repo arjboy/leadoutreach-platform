@@ -140,7 +140,7 @@ downloads announcements and release info.
 
 **Detailed disclosure** (the shipped panel text is shorter: "everything stays on this computer except the license check and anonymous usage data (counts only, never lead or message content)... you can turn off usage data sharing in Settings"; the switch is labelled "Share anonymous usage data to help improve the app" with a collapsed "What's shared?" line that lists the counts and says no lead names, phone numbers, emails or message text are sent, and that turning it off sends only the license check; the switch is Settings > General > Privacy, setting `share_usage_stats`):
 
-> LeadGen talks to one server of ours, only for licensing: when you activate and about every six hours it
+> LeadGen talks to one server of ours, only for licensing: when you activate and periodically afterwards it
 > sends your license key (at activation), a scrambled hardware fingerprint, the app version and, unless you
 > turn it off in Settings, simple usage data (counts only, such as how many leads you have); the server
 > also sees your IP address. Your leads, messages, contacts and accounts never leave your computer.

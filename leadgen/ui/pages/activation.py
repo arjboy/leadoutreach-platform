@@ -20,8 +20,8 @@ KEY_CHARS = 24                     # LOUT (or older LGEN) + 4 groups of 4 + 4 ch
 SUCCESS_DELAY_MS = 1400
 
 ERROR_TEXT = {
-    "bad_key_format": "That key doesn't look right. Check it for typos and try again.",
-    "key_not_found": "We don't recognise that key. Check it for typos, or contact support.",
+    "bad_key_format": "That license key isn't valid. Check it for typos, or contact support.",
+    "key_not_found": "That license key isn't valid. Check it for typos, or contact support.",
     "key_already_used": "This key is already in use on another computer. Each key works on one computer only.",
     "revoked": "This license was revoked. Please contact support.",
     "expired": "This license has expired. Enter a new key to keep going.",
@@ -54,8 +54,8 @@ BANNER_TEXT = {
     "unavailable": "The license check isn't available",
 }
 WARN_BANNERS = {"network", "offline_expired", "clock_tampered", "tampered"}
-PRIVACY_LINE = ("Activation sends your key and a scrambled hardware fingerprint once, then a check about every 6 "
-                "hours. Your leads, messages and contacts never leave this computer.")
+PRIVACY_LINE = ("Activation sends your key and a scrambled hardware fingerprint to the license server. "
+                "Your leads, messages and contacts never leave this computer.")
 
 
 @dataclass
@@ -250,9 +250,6 @@ class ActivationPage(QWidget):
         self.key = KeyEdit()
         self.key.textChanged.connect(self._on_key_changed)
         self.key.returnPressed.connect(self.submit)
-        self._ok_action = self.key.addAction(icons.icon("check-circle", theme.hex_("success"), 18),
-                                             QLineEdit.ActionPosition.TrailingPosition)
-        self._ok_action.setVisible(False)
         fl.addWidget(self.key)
         status = QHBoxLayout()
         status.setContentsMargins(0, 0, 0, 0)
@@ -330,17 +327,14 @@ class ActivationPage(QWidget):
             return "empty"
         if n < KEY_CHARS:
             return "partial"
-        return "valid" if self.backend.validate(self.key.text()) else "invalid"
+        return "complete"
 
     def _restyle(self) -> None:
         p = theme.palette()
-        self.key.setStyleSheet(
-            f'QLineEdit[state="valid"] {{ border-color: {p["success"]}; }}'
-            f'QLineEdit[state="invalid"] {{ border-color: {p["danger"]}; }}')
+        self.key.setStyleSheet("")   # deliberately no valid/invalid colouring: it would leak which guesses are well-formed
         self._paint_icons()
 
     def _paint_icons(self) -> None:
-        self._ok_action.setIcon(icons.icon("check-circle", theme.hex_("success"), 18))
         self.banner_icon.setPixmap(icons.pixmap("alert", "warning" if self.reason_code in WARN_BANNERS else "danger",
                                                 18))
         if self._status_role:
@@ -382,31 +376,28 @@ class ActivationPage(QWidget):
 
     def _sync(self) -> None:
         st = self.key_state()
-        set_prop(self.key, "state", st if st in ("valid", "invalid") else "")
-        self._ok_action.setVisible(st == "valid" and not self._busy)
-        self.activate_btn.setEnabled(st == "valid" and not self._busy and not self._done and not self.blocked)
+        self.activate_btn.setEnabled(st == "complete" and not self._busy and not self._done and not self.blocked
+                                     and self._lock_left() <= 0)
         self.key.setReadOnly(self._busy or self._done)
         self.usage.setEnabled(not self._busy and not self._done)
 
     def _on_key_changed(self, _t: str = "") -> None:
         if self._done or self._busy:
             return
-        if self.key_state() == "invalid":
-            self._set_status(ERROR_TEXT["bad_key_format"], "danger")
-        else:
+        if self._lock_left() <= 0:
             self._set_status("")
         self._sync()
 
     # ---- actions ------------------------------------------------------------------
     def submit(self) -> None:
-        if self._busy or self._done or self.blocked or self.key_state() != "valid":
+        if self._busy or self._done or self.blocked or self.key_state() != "complete" or self._lock_left() > 0:
             return
         self._start(self.backend.activate, self.key.text(), self.usage.box.isChecked())
 
     def retry(self) -> None:
         if self._busy or self._done or self.blocked:
             return
-        if self.key_state() == "valid":
+        if self.key_state() == "complete":
             self.submit()
         else:
             self._start(self.backend.recheck)
@@ -429,13 +420,62 @@ class ActivationPage(QWidget):
         self.activate_btn.setText("Activate")
         self.banner_retry.setEnabled(True)
         if r.ok:
+            self._put("activation.fails", 0)
+            self._put("activation.lock_until", 0)
             self._done = True
             self.activate_btn.setText("Continuing…")
             self._set_status(success_text(r), "success")
             self._sync()
             QTimer.singleShot(SUCCESS_DELAY_MS, lambda: self.activated.emit(r))
             return
+        if r.code in ("bad_key_format", "key_not_found"):
+            self._note_failure()
         self.show_error(r.code, r.message)
+        if self._lock_left() > 0:
+            self._show_lock()
+        self._sync()
+
+    # ---- local brute-force throttle: 5 wrong keys -> 30 s, doubling up to 15 min (survives restarts) -------------------
+    FAIL_LIMIT = 5
+
+    def _get(self, key: str, default: float = 0.0) -> float:
+        try:
+            return float(self.ctx.setting(key, "") or default)
+        except (AttributeError, TypeError, ValueError):
+            return default
+
+    def _put(self, key: str, value) -> None:
+        try:
+            self.ctx.set_setting(key, str(value))
+        except AttributeError:
+            pass
+
+    def _lock_left(self) -> float:
+        import time
+        return max(0.0, self._get("activation.lock_until") - time.time())
+
+    def _note_failure(self) -> None:
+        import time
+        n = int(self._get("activation.fails")) + 1
+        self._put("activation.fails", n)
+        if n >= self.FAIL_LIMIT:
+            self._put("activation.lock_until", time.time() + min(900, 30 * 2 ** (n - self.FAIL_LIMIT)))
+
+    def _show_lock(self) -> None:
+        left = int(self._lock_left() + 0.999)
+        self._set_status(f"Too many attempts. Try again in {left // 60}:{left % 60:02d}.", "warning")
+        if not getattr(self, "_lock_timer", None):
+            self._lock_timer = QTimer(self)
+            self._lock_timer.timeout.connect(self._tick_lock)
+        self._lock_timer.start(1000)
+
+    def _tick_lock(self) -> None:
+        if self._lock_left() > 0:
+            left = int(self._lock_left() + 0.999)
+            self._set_status(f"Too many attempts. Try again in {left // 60}:{left % 60:02d}.", "warning")
+        else:
+            self._lock_timer.stop()
+            self._set_status("")
         self._sync()
 
     def show_error(self, code: str, message: str = "") -> None:

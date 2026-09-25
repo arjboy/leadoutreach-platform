@@ -14,7 +14,7 @@ from leadgen.ui import app as ui_app
 from leadgen.ui.app import create_app
 from leadgen.ui.context import AppContext
 from leadgen.ui.pages import activation as act
-from leadgen.ui.pages.activation import ActivationPage, ActivationResult, format_key, success_text
+from leadgen.ui.pages.activation import PRIVACY_LINE, ActivationPage, ActivationResult, format_key, success_text
 from leadgen.ui.pages.wizard import STEPS, Wizard
 
 
@@ -103,14 +103,46 @@ def test_typing_and_pasting_states(qapp, ctx):
     QTest.keyClicks(p.key, "lgenab")
     assert p.key.text() == "LGEN-AB" and p.key_state() == "partial" and not p.activate_btn.isEnabled()
     p.key.setText(GOOD.lower().replace("-", " "))                         # paste: spaces + lowercase
-    assert p.key.text() == GOOD and p.key_state() == "valid" and p.activate_btn.isEnabled()
-    assert p.key.property("state") == "valid"
-    bad = GOOD[:-1] + ("0" if GOOD[-1] != "0" else "1")
-    p.key.setText(bad)
-    assert p.key_state() == "invalid" and not p.activate_btn.isEnabled()
-    assert p.key.property("state") == "invalid" and "doesn't look right" in p.status.text()
+    assert p.key.text() == GOOD and p.key_state() == "complete" and p.activate_btn.isEnabled()
     p.key.setText("")
     assert p.key_state() == "empty" and p.status.text() == ""
+
+
+def test_field_never_reveals_whether_a_key_is_well_formed(qapp, ctx):
+    """No green tick / red border / message while typing: identical look for a valid-checksum and a wrong-checksum key."""
+    p = ActivationPage(ctx, FakeBackend())
+    p.show()
+    bad = GOOD[:-1] + ("0" if GOOD[-1] != "0" else "1")
+    seen = []
+    for text in (GOOD, bad):
+        p.key.setText(text)
+        seen.append((p.key.property("state"), p.key.styleSheet(), p.status.text(), p.activate_btn.isEnabled(),
+                     [a.isVisible() for a in p.key.actions()]))
+    assert seen[0] == seen[1]
+    assert seen[0][0] in (None, "") and seen[0][2] == "" and seen[0][3] is True
+
+
+def test_wrong_keys_get_one_uniform_message_and_a_lockout(qapp, ctx):
+    from leadgen.ui.pages.activation import ERROR_TEXT
+
+    assert ERROR_TEXT["bad_key_format"] == ERROR_TEXT["key_not_found"]
+    assert "6 hours" not in PRIVACY_LINE and "every" not in PRIVACY_LINE
+    be = FakeBackend()
+    be.result = ActivationResult(False, "key_not_found", "")
+    p = ActivationPage(ctx, be)
+    p.show()
+    for _ in range(ActivationPage.FAIL_LIMIT):
+        p.key.setText(GOOD)
+        assert p.activate_btn.isEnabled()
+        p.submit()
+        wait_for(lambda: not p._busy)
+    assert "Too many attempts" in p.status.text() and not p.activate_btn.isEnabled()
+    calls = len(be.calls)
+    p.submit()                                                              # ignored while locked
+    assert len(be.calls) == calls
+    ctx.set_setting("activation.lock_until", "0")                          # lock expired
+    p._tick_lock()
+    assert p.activate_btn.isEnabled()
 
 
 def test_enter_activates_and_esc_does_nothing(qapp, ctx):

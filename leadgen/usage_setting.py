@@ -26,7 +26,7 @@ def set_enabled(repo, on: bool) -> None:
     repo.set_setting(SETTING_KEY, "1" if on else "0")
 
 LABEL = "Share anonymous usage data to help improve the app"
-WHATS_SHARED = ("Sent with the license check (about every 6 hours): how often you open the app, how many leads, "
+WHATS_SHARED = ("Sent with the license check: how often you open the app, how many leads, "
                 "projects and accounts you have, and how many messages were sent or failed. Never lead names, phone "
                 "numbers, emails or message text. Turn it off and only the license check itself is sent. You can "
                 "change this any time in Settings > Privacy.")
