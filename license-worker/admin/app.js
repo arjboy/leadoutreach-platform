@@ -63,7 +63,7 @@ function showLogin(error) {
     catch (ex) { authenticating = false; token = ""; if (ex.status !== 401) { err.textContent = ex.message; err.classList.remove("hidden"); } else { err.textContent = "That token was not accepted."; err.classList.remove("hidden"); } }
   };
   app.append(h("div", { class: "login" }, h("form", { class: "panel box", onsubmit: submit },
-    h("div", { class: "logo" }, icons.check()),
+    h("div", { class: "login-logo" }, brandLogo()),
     h("h1", null, "License admin"),
     h("p", { class: "muted", style: { margin: "6px 0 18px" } }, "Enter the admin token to continue. It is kept only for this browser tab."),
     err, h("div", { class: "field" }, input), h("button", { class: "btn primary", type: "submit", style: { width: "100%", justifyContent: "center" } }, "Sign in"))));
@@ -76,12 +76,15 @@ const NAV = [
   ["announcements", "Announcements", icons.announce], ["releases", "Releases", icons.releases], ["audit", "Audit log", icons.audit], ["settings", "Settings", icons.settings],
 ];
 let main;
+// theme-aware wordmark: CSS shows the light-UI or dark-UI image
+const brandLogo = () => h("span", { class: "brand-logo", role: "img", "aria-label": "LeadOutreach" },
+  h("img", { class: "logo-light", src: "logo-for-light-ui.png", alt: "" }), h("img", { class: "logo-dark", src: "logo-for-dark-ui.png", alt: "" }));
 function shell() {
   clear(app);
   main = h("main", { class: "main", id: "main" });
   app.append(h("div", { class: "shell" },
     h("aside", { class: "side" },
-      h("div", { class: "brand" }, h("div", { class: "logo" }, icons.check()), "LeadGen Licenses"),
+      h("div", { class: "brand" }, brandLogo(), h("span", { class: "brand-sub" }, "Licenses")),
       h("nav", { class: "nav", "aria-label": "Sections" }, NAV.map(([id, label, ic]) => h("a", { href: "#/" + id, "data-nav": id }, ic(), label))),
       h("div", { class: "spacer" }),
       h("div", { class: "foot" },
@@ -390,7 +393,7 @@ function extendDialog(l, done) {
 }
 
 function emailKeyDialog(l, done) {
-  const key = h("input", { class: "input", placeholder: "LGEN-XXXX-XXXX-XXXX-XXXX-XXXX", autocomplete: "off", spellcheck: "false" });
+  const key = h("input", { class: "input", placeholder: "LOUT-XXXX-XXXX-XXXX-XXXX-XXXX", autocomplete: "off", spellcheck: "false" });
   const to = h("input", { class: "input", type: "email", value: l.customer_email || "", placeholder: "customer@example.com" });
   const out = h("div");
   const send = async (confirm) => {
@@ -477,6 +480,7 @@ function composer(existing, reload) {
     plan: h("select", { class: "input" }, [["", "Everyone"], ["week", "1 week"], ["year", "1 year"], ["lifetime", "Lifetime"], ["custom", "Custom"]].map(([v, l]) => h("option", { value: v, selected: v === (a.plan || "") }, l))),
     min: h("input", { class: "input", placeholder: "e.g. 1.0.0", value: a.min_version || "" }),
     max: h("input", { class: "input", placeholder: "e.g. 1.2.9", value: a.max_version || "" }),
+    email: h("input", { type: "checkbox" }),
   };
   f.body.value = a.body;
   const preview = h("div", { class: "preview-frame" });
@@ -491,8 +495,11 @@ function composer(existing, reload) {
   const save = guard(async () => {
     const payload = { title: f.title.value, body: f.body.value, level: f.level.value, url: f.url.value || null, plan: f.plan.value || null,
       min_version: f.min.value || null, max_version: f.max.value || null, starts_at: fromLocalInput(f.starts.value), expires_at: fromLocalInput(f.expires.value), enabled: existing ? !!existing.enabled : true };
-    if (existing) await api("PUT", "/announcements/" + existing.id, payload); else await api("POST", "/announcements", payload);
-    toast(existing ? "Announcement updated" : "Announcement published"); reload();
+    let res = null;
+    if (existing) await api("PUT", "/announcements/" + existing.id, payload); else res = await api("POST", "/announcements", payload);
+    toast(existing ? "Announcement updated" : "Announcement published" + (res && res.pushed ? " - pushed live to " + res.pushed + " app" + (res.pushed === 1 ? "" : "s") : ""));
+    if (!existing && f.email.checked) { await emailCustomersFlow({ subject: payload.title, body: payload.body + (payload.url ? "\n\n" + payload.url : ""), plan: payload.plan }); }
+    reload();
   });
   return h("div", { class: "grid-2" },
     h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", null, existing ? "Edit announcement" : "New announcement"), existing ? h("button", { class: "btn sm", onclick: reload }, "Cancel") : null),
@@ -500,8 +507,38 @@ function composer(existing, reload) {
       h("div", { class: "form-grid" }, h("div", { class: "field" }, h("label", null, "Level"), f.level), h("div", { class: "field" }, h("label", null, "Link"), f.url),
         h("div", { class: "field" }, h("label", null, "Starts"), f.starts, h("span", { class: "hint" }, "Empty = now")), h("div", { class: "field" }, h("label", null, "Ends"), f.expires, h("span", { class: "hint" }, "Empty = never")),
         h("div", { class: "field" }, h("label", null, "Audience"), f.plan), h("div", { class: "field" }, h("label", null, "App version (from / to)"), h("div", { class: "row", style: { flexWrap: "nowrap" } }, f.min, f.max))),
+      existing ? null : h("label", { class: "check", style: { margin: "0 0 14px" } }, f.email, "Also email customers (service notice)"),
       h("button", { class: "btn primary", onclick: save }, existing ? "Save changes" : "Publish")),
     h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", null, "Preview")), preview));
+}
+
+// ------------------------------------------------- also email customers (service notice)
+async function emailCustomersFlow({ subject, body, plan }) {
+  const pv = await api("POST", "/email-customers/preview", { subject, body, plan: plan || null });
+  if (!pv.count) { toast("No customers with an e-mail address match this audience"); return; }
+  const canSend = pv.mode === "resend" && pv.count <= pv.max_send;
+  const sentBox = h("div");
+  const copyBtn = (label, text, msg) => h("button", { class: "btn sm", onclick: () => copyText(text, msg) }, label);
+  const sendBtn = h("button", { class: "btn primary", onclick: guard(async () => {
+    const ok = await confirmDialog("Send to " + pv.count + " customer" + (pv.count === 1 ? "" : "s") + "?", "Each customer gets a personalised service notice from your configured sender. This cannot be undone.", "Send " + pv.count, false);
+    if (!ok) return;
+    sendBtn.disabled = true;
+    const r = await api("POST", "/email-customers/send", { subject, body, plan: plan || null, confirm_count: pv.count });
+    clear(sentBox).append(h("div", { class: "notice " + (r.failed ? "bad" : "info") }, r.sent + " sent, " + r.failed + " failed." + (r.errors && r.errors.length ? " " + r.errors[0] : "")));
+    toast(r.failed ? "Some e-mails failed (see Audit log)" : "E-mails sent", !!r.failed);
+  }) }, "Send to " + pv.count);
+  dialog({ title: "E-mail customers", subtitle: pv.count + " recipient" + (pv.count === 1 ? "" : "s") + " (customers with an e-mail on file, active or unredeemed licenses, deduplicated)", wide: true,
+    body: h("div", null,
+      h("div", { class: "notice info" }, "Service notices only: the message carries a footer explaining why they receive it and how to stop. Revoked and expired licenses and opted-out addresses are excluded."),
+      canSend ? h("p", { style: { margin: "0 0 12px" } }, "Ready to send through your e-mail provider to ", h("b", null, String(pv.count)), " recipients.")
+        : h("p", { class: "muted", style: { margin: "0 0 12px" } }, pv.mode === "resend" ? "Too many recipients for one send (max " + pv.max_send + "): use the CSV or narrow the audience." : "No e-mail provider is configured (see DEPLOY.md), so send it yourself: copy the BCC list and the message below, or download the CSV."),
+      h("div", { class: "row", style: { marginBottom: "12px" } },
+        copyBtn("Copy BCC list", pv.bcc, "BCC list copied"), copyBtn("Copy subject", pv.subject, "Subject copied"), copyBtn("Copy message", pv.body, "Message copied"),
+        h("button", { class: "btn sm", onclick: () => download("customers-" + new Date().toISOString().slice(0, 10) + ".csv", pv.csv) }, "Download CSV")),
+      h("div", { class: "field" }, h("label", null, "Subject"), h("input", { class: "input", readonly: true, value: pv.subject })),
+      h("div", { class: "field" }, h("label", null, "Message"), h("textarea", { class: "input", readonly: true, rows: 8 }, pv.body)),
+      sentBox),
+    actions: [{ label: "Close", onclick: (c) => c() }, ...(canSend ? [{ el: sendBtn }] : [])] });
 }
 
 // ------------------------------------------------------------------ releases
@@ -549,7 +586,23 @@ async function viewAudit() {
 
 // ------------------------------------------------------------------ settings
 async function viewSettings() {
-  main.append(pageHead("Settings", "Security for this dashboard."));
+  main.append(pageHead("Settings", "How often apps check in, live push status and dashboard security."));
+  const st = await api("GET", "/settings");
+  const mins = h("input", { class: "input", type: "number", min: Math.ceil(st.min / 60), max: Math.floor(st.max / 60), value: Math.round(st.check_interval_seconds / 60), style: { maxWidth: "120px" } });
+  const liveCard = h("div", { class: "muted" }, "Loading...");
+  const loadLive = async () => {
+    try {
+      const l = await api("GET", "/live");
+      clear(liveCard).append(h("div", { class: "cards" }, h("div", { class: "card" }, h("div", { class: "label" }, "Apps connected now (estimate)"), h("div", { class: "value" }, fmtNum(l.connected)), h("div", { class: "sub" }, l.shards + " hub" + (l.shards === 1 ? "" : "s") + ", up to " + fmtNum(l.max_per_shard) + " sockets each"))),
+        h("p", { class: "muted small", style: { margin: "8px 0 0" } }, "Apps hold one idle connection while open; new announcements are pushed to them within seconds. Apps that are closed or blocked pick announcements up at their next check."));
+    } catch (e) { clear(liveCard).append("Live status unavailable: " + e.message); }
+  };
+  main.append(h("div", { class: "panel", style: { marginBottom: "16px" } }, h("div", { class: "panel-head" }, h("h2", null, "Check interval")),
+    h("p", { class: "muted", style: { margin: "0 0 14px" } }, "How often installed apps check the server for license status, announcements and release notices. Allowed range: " + Math.round(st.min / 60) + " minutes to " + Math.round(st.max / 3600) + " hours. Apps pick up a change at their next check."),
+    h("div", { class: "row" }, mins, h("span", { class: "muted" }, "minutes"),
+      h("button", { class: "btn primary", onclick: guard(async () => { const r = await api("PUT", "/settings", { check_interval_seconds: Math.round(Number(mins.value) * 60) }); mins.value = Math.round(r.check_interval_seconds / 60); toast("Check interval saved: " + mins.value + " min" + (r.clamped ? " (adjusted to the allowed range)" : "")); }) }, "Save"))));
+  main.append(h("div", { class: "panel", style: { marginBottom: "16px" } }, h("div", { class: "panel-head" }, h("h2", null, "Live push"), h("button", { class: "btn sm", onclick: loadLive }, "Refresh")), liveCard));
+  loadLive();
   const rotate = h("button", { class: "btn danger", onclick: guard(async () => {
     const ok = await confirmDialog("Rotate the admin token?",
       "A new admin token will be generated. The current token (and the ADMIN_TOKEN secret) stops working immediately, and the new one is shown only once - " +
@@ -589,7 +642,7 @@ async function route() {
     if (id === "licenses" && parts[1]) await viewLicense(parts[1]);
     else await (VIEWS[id] || viewOverview)();
   } catch (e) { if (seq === renderSeq && e.status !== 401) main.append(h("div", { class: "notice bad", role: "alert" }, e.message)); }
-  if (seq === renderSeq) document.title = "LeadGen License Admin";
+  if (seq === renderSeq) document.title = "LeadOutreach License Admin";
 }
 addEventListener("hashchange", route);
 

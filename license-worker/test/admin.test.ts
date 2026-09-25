@@ -71,7 +71,7 @@ describe("key generation", () => {
     expect(r.body.keys).toHaveLength(5);
     const keys = r.body.keys.map((k: any) => k.key);
     expect(new Set(keys).size).toBe(5);
-    for (const k of keys) expect(k).toMatch(/^LGEN(-[0-9A-HJKMNP-TV-Z]{4}){5}$/);
+    for (const k of keys) expect(k).toMatch(/^LOUT(-[0-9A-HJKMNP-TV-Z]{4}){5}$/);
     const list = await admin("GET", "/licenses?limit=50");
     expect(list.body.total).toBe(5);
     for (const k of keys) expect(list.text.includes(k)).toBe(false);
@@ -132,7 +132,7 @@ describe("email", () => {
 
   it("provider mode sends through Resend (mocked), logs it, blocks duplicates unless confirmed", async () => {
     E.RESEND_API_KEY = "re_test_123";
-    E.FROM_EMAIL = "LeadGen <keys@example.test>";
+    E.FROM_EMAIL = "LeadOutreach <keys@example.test>";
     const calls: any[] = [];
     const real = globalThis.fetch;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input: any, init?: any) => {
@@ -148,7 +148,7 @@ describe("email", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].init.headers.authorization).toBe("Bearer re_test_123");
     const sent = JSON.parse(calls[0].init.body);
-    expect(sent).toMatchObject({ from: "LeadGen <keys@example.test>", to: ["u@example.com"] });
+    expect(sent).toMatchObject({ from: "LeadOutreach <keys@example.test>", to: ["u@example.com"] });
     expect(sent.text).toContain(key);
     expect((await admin("POST", `/licenses/${id}/email`, { key })).status).toBe(409);
     expect(calls).toHaveLength(1);

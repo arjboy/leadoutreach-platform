@@ -72,7 +72,7 @@ export function termLabel(sec) {
 export const planText = (p, termSeconds) => (p === "custom" && termSeconds ? "Custom (" + termLabel(termSeconds) + ")" : PLAN_LABEL[p] || p);
 export const planBadge = (p, termSeconds) => h("span", { class: "badge plan" }, planText(p, termSeconds));
 export const statusBadge = (st) => h("span", { class: "badge " + st }, st);
-export const maskKey = (hint) => "LGEN-••••-••••-••••-••••-" + hint;
+export const maskKey = (hint) => "••••-••••-••••-••••-" + hint;
 
 // -------------------------------------------------------------------- toasts
 let toastHost;

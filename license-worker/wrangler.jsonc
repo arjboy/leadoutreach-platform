@@ -23,7 +23,7 @@
   "migrations": [{ "tag": "v1-live-hub", "new_sqlite_classes": ["LiveHub"] }],
   "vars": {
     "PUBLISHER_NAME": "Arth",
-    "PRODUCT_NAME": "LeadGen",
+    "PRODUCT_NAME": "LeadOutreach",
     "SUPPORT_EMAIL": "",
     "DOWNLOAD_URL": "",
     "FROM_EMAIL": "",

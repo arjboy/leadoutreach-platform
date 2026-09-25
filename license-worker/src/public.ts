@@ -225,6 +225,7 @@ async function buildSuccess(
       status: "active",
       activated_at: lic.activated_at,
       expires_at: lic.expires_at,
+      transfers_remaining: lic.transfers_remaining,
       ...(lic.plan === "custom" ? { term_seconds: lic.term_seconds } : {}),
     },
     announcements,

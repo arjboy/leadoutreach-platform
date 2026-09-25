@@ -27,7 +27,7 @@ export function renderKeyEmail(
   env: Env,
   o: { key: string; plan: string; term_seconds?: number | null; redeem_by?: number | null; customer_name?: string | null },
 ): Rendered {
-  const product = env.PRODUCT_NAME || "LeadGen";
+  const product = env.PRODUCT_NAME || "LeadOutreach";
   const publisher = env.PUBLISHER_NAME || "Arth";
   const term = termText(o.plan, o.term_seconds);
   const greeting = o.customer_name ? `Hi ${o.customer_name.replace(/[\r\n]/g, " ").slice(0, 80)},` : "Hi,";
@@ -73,7 +73,7 @@ export async function sendViaResend(
     });
     if (!res.ok) {
       const t = (await res.text().catch(() => "")).slice(0, 200);
-      return { ok: false, error: `provider ${res.status}: ${t}`.replace(/LGEN[-0-9A-Za-z]+/g, "[key]") };
+      return { ok: false, error: `provider ${res.status}: ${t}`.replace(/(?:LGEN|LOUT)[-0-9A-Za-z]+/g, "[key]") };
     }
     return { ok: true };
   } catch (e) {

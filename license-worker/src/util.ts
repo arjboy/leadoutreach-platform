@@ -101,9 +101,9 @@ export function json(body: unknown, status = 200, headers: Record<string, string
   });
 }
 
-const KEY_RE = /LGEN[-\s]?[0-9A-Za-z]{4}(?:[-\s]?[0-9A-Za-z]{4}){3}[-\s]?[0-9A-Za-z]{4}/g;
+const KEY_RE = /(?:LGEN|LOUT)[-\s]?[0-9A-Za-z]{4}(?:[-\s]?[0-9A-Za-z]{4}){3}[-\s]?[0-9A-Za-z]{4}/g;
 export function redact(s: string): string {
-  return s.replace(KEY_RE, "LGEN-[redacted]");
+  return s.replace(KEY_RE, "LOUT-[redacted]");
 }
 
 /** Structured log; never includes keys (redacted) or IPs (callers pass hashes only). */

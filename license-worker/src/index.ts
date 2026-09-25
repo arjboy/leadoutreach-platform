@@ -62,6 +62,12 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
       const res = await env.ASSETS.fetch(new Request(assetUrl, { method: req.method }));
       return secure(res);
     }
+    if (p === "/favicon.ico" || p === "/favicon-32.png" || p === "/apple-touch-icon.png") {
+      const res = await env.ASSETS.fetch(new Request(new URL(p, url.origin), { method: "GET" }));
+      const r = new Response(res.body, res);
+      r.headers.set("cache-control", "public, max-age=86400");
+      return r;
+    }
     if (p === "/site.css") {
       const res = await env.ASSETS.fetch(new Request(new URL("/site.css", url.origin), { method: "GET" }));
       return secure(res);

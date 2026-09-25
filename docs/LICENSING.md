@@ -36,12 +36,12 @@ cannot even be brute-forced offline.
 | generate | admin creates N keys with a plan (`week` 7 d, `year` 365 d, `lifetime`) and optional `redeem_by`; CSV shown once |
 | activate | first machine to redeem binds the key; the term clock starts now; server returns a signed token |
 | use | app verifies the token locally (Ed25519, embedded public key), checks it matches this machine |
-| heartbeat | `/v1/validate` at launch and about every 6 h refreshes the token, delivers announcements and release info |
+| heartbeat | `/v1/validate` at launch and every `check_interval_seconds` (server setting, default 60 min, 5 min to 24 h) refreshes the token, delivers announcements and release info |
 | offline | the token is valid for 7 days (grace) after the last successful heartbeat, then the app asks to go online |
 | second machine | 403 `key_already_used` until the first machine deregisters (below) |
 | deregister | customer-initiated `POST /v1/deactivate`: releases the binding, spends one transfer, keeps the term clock |
 | support case | admin **reset-device** frees the binding; audit-logged; the term clock is NOT restarted |
-| revoke | takes effect at the next heartbeat (max ~6 h online); offline it lasts until the token's 7-day grace ends |
+| revoke | takes effect at the next heartbeat (max one check interval online, default 60 min; immediately when the app has the live connection open); offline it lasts until the token's 7-day grace ends |
 
 ### Transfers (moving a key to another computer)
 
@@ -188,3 +188,17 @@ rebuild; already-installed copies keep working, they carry their own key.
 prompt, garbage key, env-var switch attempts, tamper, missing manifest). A live activation with a real key is done by
 hand: generate a throwaway key in the admin dashboard, activate in a copy of the folder, restart, then try the same key
 with a different computer fingerprint (expect `key_already_used`), and revoke the key afterwards.
+
+## Announcement delivery (v2)
+
+Announcements reach the app three ways, fastest first: (1) **live push** - while the app is open and the setting
+`live_announcements` (default on) is enabled, `leadgen/services/live_announcements.py` keeps one WebSocket to `/v1/live`
+(signed token in the handshake header, sharded Durable Objects on the server) and the server pushes new announcements
+within seconds; (2) **on demand** - `client.refresh_announcements(force=True)` (reuses `/v1/validate`, at most once per
+30 s) is meant for the notification bell; (3) **periodic check** - the background refresher runs every
+`check_interval_seconds` (server-set, default 3600, clamped 300..86400, jittered +-10%). The offline-grace logic is
+unchanged. The live client reconnects with exponential backoff plus jitter, falls back silently to polling, dedupes by
+announcement id, and stops on sign-out, revocation, deregistration or when the setting is turned off. It never sends
+anything but the token and a bare `ping` keep-alive; the server sees the IP address and that the license is online
+(see docs/PRIVACY.md, row 9). Admins can also e-mail customers a service notice from the composer (docs/LICENSE_API.md
+section 8). New keys start with `LOUT-`; older `LGEN-` keys keep working.

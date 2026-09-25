@@ -10,7 +10,7 @@ describe("public site pages", () => {
     expect(r.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
     expect(r.headers.get("x-content-type-options")).toBe("nosniff");
     expect(r.headers.get("strict-transport-security")).toMatch(/max-age=\d{7,}/);
-    expect(r.text).toContain("LeadGen");
+    expect(r.text).toContain("LeadOutreach");
     expect(r.text).not.toContain("<script");
   });
 

@@ -48,7 +48,7 @@ export async function selectRecipients(env: Env, f: Filter, now = nowSec()): Pro
 }
 
 export function footer(env: Env): string {
-  const product = env.PRODUCT_NAME || "LeadGen";
+  const product = env.PRODUCT_NAME || "LeadOutreach";
   const contact = env.SUPPORT_EMAIL ? `write to ${env.SUPPORT_EMAIL}` : "reply to this e-mail";
   return `--\nThis is a service notice about your ${product} license or app. It is not marketing. To stop receiving these notices, ${contact} and say "stop notices".`;
 }

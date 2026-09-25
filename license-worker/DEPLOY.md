@@ -1,4 +1,4 @@
-# Deploying the LeadGen license server (Cloudflare Workers + D1, free tier)
+# Deploying the LeadOutreach license server (Cloudflare Workers + D1, free tier)
 
 Nothing here has been deployed. Every step is run by the owner, from `license-worker/`.
 Prerequisites: Node 20+ and npm. Run `npm install` once.
@@ -63,7 +63,7 @@ Optional automatic e-mailing (otherwise the dashboard gives you a template + "Op
 npx wrangler secret put RESEND_API_KEY
 ```
 
-and set `FROM_EMAIL` (a sender verified in your Resend account, for example `LeadGen <keys@yourdomain.com>`).
+and set `FROM_EMAIL` (a sender verified in your Resend account, for example `LeadOutreach <keys@yourdomain.com>`).
 
 ## 5. Deploy
 
@@ -174,3 +174,11 @@ npx wrangler dev                              # http://127.0.0.1:8787/admin/
 npm test                                      # unit/integration tests
 npm run e2e                                   # wrangler dev + real Python client
 ```
+
+## Live push (Durable Objects)
+
+`wrangler deploy` also creates the SQLite-backed `LiveHub` Durable Object (free-tier compatible) from the `migrations`
+entry in `wrangler.jsonc` (`new_sqlite_classes`); nothing else to configure. Optional vars: `LIVE_SHARDS` (default 4;
+changing it re-shards connections, apps simply reconnect), `LIVE_MAX_SOCKETS_PER_HUB` (1000), `LIVE_CONNECT_PER_MIN` (20
+handshakes per IP per minute). Apply the D1 migration first: `npx wrangler d1 migrations apply leadgen-license --remote`
+(adds `settings` and `email_optout`). The dashboard Settings page sets the check interval and shows connected apps.

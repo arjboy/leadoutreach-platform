@@ -1,7 +1,8 @@
 import { b64decode, toHex, utf8 } from "./util";
 
 export const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-const PREFIX = "LGEN";
+export const PREFIX = "LOUT"; // prefix of newly generated keys
+export const ACCEPTED_PREFIXES = ["LOUT", "LGEN"]; // LGEN keys were issued before the rename and stay valid
 const BODY_LEN = 16;
 const CHK_LEN = 4;
 const MAP: Record<string, string> = { O: "0", I: "1", L: "1" };
@@ -15,10 +16,10 @@ export async function checksum(body: string): Promise<string> {
   return out;
 }
 
-function format(body: string, chk: string): string {
+function format(body: string, chk: string, prefix = PREFIX): string {
   const g: string[] = [];
   for (let i = 0; i < BODY_LEN; i += 4) g.push(body.slice(i, i + 4));
-  return [PREFIX, ...g, chk].join("-");
+  return [prefix, ...g, chk].join("-");
 }
 
 export async function generateKey(): Promise<string> {
@@ -34,9 +35,10 @@ export async function normalizeKey(raw: unknown): Promise<string | null> {
   if (typeof raw !== "string" || raw.length > 64) return null;
   let s = "";
   for (const ch of raw.toUpperCase()) if (!SEPARATORS.includes(ch)) s += ch;
-  if (!s.startsWith(PREFIX)) return null;
+  const prefix = ACCEPTED_PREFIXES.find((p) => s.startsWith(p));
+  if (!prefix) return null;
   let rest = "";
-  for (const ch of s.slice(PREFIX.length)) rest += MAP[ch] ?? ch;
+  for (const ch of s.slice(prefix.length)) rest += MAP[ch] ?? ch;
   if (rest.length !== BODY_LEN + CHK_LEN) return null;
   for (const ch of rest) if (!ALPHABET.includes(ch)) return null;
   const body = rest.slice(0, BODY_LEN);
@@ -44,7 +46,7 @@ export async function normalizeKey(raw: unknown): Promise<string | null> {
   const want = await checksum(body);
   let diff = 0;
   for (let i = 0; i < CHK_LEN; i++) diff |= want.charCodeAt(i) ^ chk.charCodeAt(i);
-  return diff === 0 ? format(body, chk) : null;
+  return diff === 0 ? format(body, chk, prefix) : null;
 }
 
 export async function hashKey(canonical: string, secretB64: string): Promise<string> {

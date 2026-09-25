@@ -49,7 +49,7 @@ describe("activation", () => {
     const m = machine();
     const r = await activate(key, m);
     expect(r.status).toBe(200);
-    expect(r.body.license).toEqual({ plan: "week", status: "active", activated_at: T0, expires_at: T0 + 7 * DAY });
+    expect(r.body.license).toEqual({ plan: "week", status: "active", activated_at: T0, expires_at: T0 + 7 * DAY, transfers_remaining: 0 });
     expect(r.body.server_time).toBe(T0);
     expect(Array.isArray(r.body.announcements)).toBe(true);
     const [prefix, body, sig] = r.body.token.split(".");
@@ -315,7 +315,7 @@ describe("secrets hygiene & uniform errors", () => {
 
   it("logs never contain raw keys", async () => {
     const { redact } = await import("../src/util");
-    expect(redact("boom LGEN-0123-4567-89AB-CDEF-SHS4 end")).toBe("boom LGEN-[redacted] end");
+    expect(redact("boom LGEN-0123-4567-89AB-CDEF-SHS4 end")).toBe("boom LOUT-[redacted] end");
   });
 
   it("no CORS headers on the public API or the admin API", async () => {

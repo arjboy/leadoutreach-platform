@@ -14,7 +14,7 @@ epoch seconds (UTC)**. All endpoints live under `/v1`. Transport is HTTPS only i
 
 ## 1. License keys
 
-Format: `LGEN-XXXX-XXXX-XXXX-XXXX-CCCC`
+Format: `LOUT-XXXX-XXXX-XXXX-XXXX-CCCC` (new keys). Keys issued before the rename start with `LGEN` and stay valid: servers and clients accept both prefixes (the checksum covers only the 16-character body, so it is prefix independent) and keep the prefix the key was issued with
 
 - Alphabet: Crockford base32 `0123456789ABCDEFGHJKMNPQRSTVWXYZ` (no I, L, O, U).
 - Body: 16 random characters (80 bits) from a CSPRNG (`crypto.getRandomValues` on the Worker).
@@ -22,9 +22,9 @@ Format: `LGEN-XXXX-XXXX-XXXX-XXXX-CCCC`
   `h = SHA-256(ASCII("lgen-key-v1:" + body))`; `n = big-endian uint32 of h[0..4]`;
   `C[i] = ALPHABET[(n >> (5*i)) & 31]` for `i = 0..3`.
 - Canonicalization of user input: upper-case; drop `-`, space, tab, CR, LF; must start with
-  `LGEN`; in the remainder map `O->0`, `I->1`, `L->1`; remainder must be exactly 20
+  `LOUT` or `LGEN`; in the remainder map `O->0`, `I->1`, `L->1`; remainder must be exactly 20
   characters, all in the alphabet; the last 4 must equal the checksum of the first 16.
-  The canonical string is `LGEN-` + four 4-char groups + `-` + checksum.
+  The canonical string is the prefix + `-` + four 4-char groups + `-` + checksum.
 - Failing any canonicalization/checksum rule => `bad_key_format` (HTTP 400). The checksum is
   public and reveals nothing about which keys exist.
 - **Storage**: the server stores ONLY `key_hash = hex(HMAC-SHA256(KEY_HMAC_SECRET, canonical_key))`
@@ -117,7 +117,7 @@ The server verifies its own token signature (ignoring token expiry: an expired t
 refreshed while the LICENSE is still valid), loads the license by `license_id`, lazily expires, then:
 `revoked`->403 `revoked`; `expired`->403 `expired`; not `active` (e.g. admin-reset to `unused`) or
 machine differs -> 403 `machine_mismatch`; else issue a fresh token. Invalid/forged token -> 400 `bad_token`.
-The client calls this at launch and roughly every 6 hours while running.
+The client calls this at launch and every `check_interval_seconds` (see 4.3; default 3600, jittered +-10% by the client) while running, and on demand when the user opens the notification bell (client-side rate limit: at most once per 30 s).
 
 ### 4.2b `POST /v1/deactivate` (customer deregistration)
 
@@ -140,15 +140,18 @@ validating (`machine_mismatch`).
 ```json
 {
   "token": "LGT1.<b64url payload>.<b64url sig>",
-  "license": { "plan": "week|year|lifetime|custom", "status": "active", "activated_at": 1700000000, "expires_at": 1700604800 },
+  "license": { "plan": "week|year|lifetime|custom", "status": "active", "activated_at": 1700000000, "expires_at": 1700604800, "transfers_remaining": 1 },
   "announcements": [ { "id": "a1", "title": "...", "body": "...", "level": "info|warning|critical",
                         "url": "https://..." , "starts_at": 1700000000, "expires_at": null,
                         "min_version": "1.0.0", "max_version": null, "plan": null } ],
   "release": { "latest_version": "1.3.0", "min_supported": "1.1.0", "download_url": "https://...",
                "notes": "...", "mandatory": false },
+  "check_interval_seconds": 3600,
   "server_time": 1700000123
 }
 ```
+
+`transfers_remaining` (integer >= 0) is always present. `check_interval_seconds` is the server-configured period between background checks (dashboard Settings; clamped to 300..86400 by the server and again by the client; default 3600). The offline grace period is unaffected.
 
 `expires_at` is `null` for `lifetime`. `term_seconds` is present only for `custom`. `announcements` may be empty; the server should already
 filter by `starts_at <= now < expires_at`, plan and `app_version` (client filters again). `url`,
@@ -231,10 +234,21 @@ untrusted, render them escaped, and never store more than these fields.
 - Rate limiting: per IP (default 30 req/min) and per presented-key hash (default 10 req/min) plus
   persisted failure counters (default lock after 20 `key_not_found`/`bad_key_format` per IP per hour).
 - Input validation with strict limits (body <= 16 KiB; key <= 64 chars; hex fields exactly 64 hex).
-- Logs are structured and never contain raw keys (redact `LGEN-...`).
+- Logs are structured and never contain raw keys (redact `LOUT-...` and `LGEN-...`).
 - Tables (logical): `licenses(id, key_hash unique, plan, status, redeem_by, created_at, activated_at,
   expires_at, machine_hash, machine_parts_json, activation_count, last_seen_at, last_ip,
   stats_opt_in, usage_json, notes, transfers_remaining, transfers_used)`, `activation_log(id, license_id, ts, event, machine_hash, ip,
   app_version, result)`, `announcements(...)`, `release(...)`.
 - Admin (dashboard/CLI, out of contract for the client): generate keys (raw shown once), list/search,
   show, revoke, reset-device (audit-logged), set transfers (audit-logged), extend, stats, manage announcements and the release record.
+
+## 8. Live announcements: `GET /v1/live` (WebSocket, Cloudflare Worker only)
+
+Optional real-time channel; `/v1/validate` remains the source of truth (it returns every announcement), so a missed push is recovered at the next check.
+
+- Request: `GET /v1/live` with `Upgrade: websocket` and `Authorization: Bearer <signed license token>` (the same token `/v1/validate` takes). Nothing else is read from the client (no version header: targeting uses the version last reported by `/v1/validate`).
+- Refused before the upgrade: `426` no upgrade, `401 bad_token` (missing/garbled/foreign signature), `401 token_expired` (past the token's offline grace), `403 revoked`, `403 expired`, `403 machine_mismatch` (released/other computer), `429 rate_limited`.
+- Sharding: `hash(license_id) % LIVE_SHARDS` selects a SQLite-backed Durable Object hub (default 4 hubs, at most `LIVE_MAX_SOCKETS_PER_HUB`=1000 sockets each, `503` beyond). One socket per license: a new connection closes the older one with code 4000. Hubs use the WebSocket Hibernation API (no timers), so idle sockets cost nothing; the text frame `ping` is answered `pong` by the runtime without waking the hub.
+- Server messages (JSON text): `{"type":"hello"}` after accept; `{"type":"announcement","id","level","title","body","url"?,"min_version"?,"max_version"?,"plan"?}` when an admin publishes a live announcement (only to sockets whose plan/version match); `{"type":"refresh"}` after an announcement is edited/deleted, a release notice is published, or (followed by close code 4003) the license is revoked or its device reset.
+- Client messages: none except `ping`. Frames over 256 bytes close the socket (1009); more than 12 frames per minute close it (1008).
+- Admin: `GET /admin/api/live` (connected estimate per shard), `GET|PUT /admin/api/settings` (`check_interval_seconds`), `POST /admin/api/email-customers/preview|send` and `GET|POST /admin/api/email-optouts` (service-notice e-mail; recipients are customers with a stored e-mail on an active/unredeemed license, deduplicated, opted-out addresses excluded; `send` needs `confirm_count` equal to the current recipient count and uses Resend's batch API when `RESEND_API_KEY` and `FROM_EMAIL` are set, otherwise `preview` returns a BCC list, CSV and ready subject/body).

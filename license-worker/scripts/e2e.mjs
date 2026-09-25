@@ -61,6 +61,25 @@ assert(payload.license_expires_at - payload.issued_at === 7 * 86400, "week term 
 const second = await post({ key: k1, machine: await machine(10), app_version: "1.0.0" });
 assert(second.status === 403 && (await second.json()).error.code === "key_already_used", "second machine refused (node)");
 
+// --- live push: the node client opens /v1/live with its token, the admin publishes, the socket receives it
+const liveMsgs = [];
+const sock = new WebSocket(`ws://127.0.0.1:${PORT}/v1/live`, { headers: { authorization: "Bearer " + ab.token } });
+sock.onmessage = (e) => { try { liveMsgs.push(JSON.parse(String(e.data))); } catch {} };
+const until = async (pred, ms = 8000) => { const end = Date.now() + ms; while (Date.now() < end) { const m = liveMsgs.find(pred); if (m) return m; await new Promise((r) => setTimeout(r, 50)); } return null; };
+assert(await until((m) => m.type === "hello"), "live socket accepted with the license token");
+const t0 = Date.now();
+const pub = await adm("POST", "/announcements", { title: "e2e live", body: "pushed", level: "info" });
+const got = await until((m) => m.type === "announcement" && m.id === pub.body.id);
+assert(got && got.title === "e2e live", `announcement pushed to the open socket in ${Date.now() - t0} ms`);
+await adm("DELETE", "/announcements/" + pub.body.id);
+assert(await until((m) => m.type === "refresh"), "delete sends a refresh hint");
+sock.close();
+const st = await adm("PUT", "/settings", { check_interval_seconds: 60 });
+assert(st.body.check_interval_seconds === 300, "check interval is clamped to 300 s");
+await adm("PUT", "/settings", { check_interval_seconds: 3600 });
+const refused = await new Promise((res) => { const w = new WebSocket(`ws://127.0.0.1:${PORT}/v1/live`); w.onopen = () => res(false); w.onerror = () => res(true); setTimeout(() => res(false), 5000); });
+assert(refused, "/v1/live without a token is refused")
+
 let which = "node client only";
 if (existsSync(PY) && existsSync("../leadgen/licensing/client.py")) {
   const r = spawnSync(PY, ["scripts/e2e_client.py"], {

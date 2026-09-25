@@ -1,4 +1,4 @@
-# LeadGen license server
+# LeadOutreach license server
 
 Cloudflare Worker (TypeScript) + D1 (SQLite) + a static admin dashboard. Free-tier friendly.
 Implements the contract in `../docs/LICENSE_API.md` (`POST /v1/activate`, `POST /v1/validate`).
@@ -6,7 +6,7 @@ Deployment steps: see [DEPLOY.md](DEPLOY.md).
 
 ## What it does
 
-- Unique, single-use, hardware-bound keys `LGEN-XXXX-XXXX-XXXX-XXXX-CCCC` (80 random bits + public checksum).
+- Unique, single-use, hardware-bound keys `LOUT-XXXX-XXXX-XXXX-XXXX-CCCC` (older `LGEN-` keys still accepted) (80 random bits + public checksum).
   Only `HMAC-SHA256(KEY_HMAC_SECRET, key)` is stored; raw keys are shown once at generation.
 - Plans: 1 week, 1 year, lifetime, or custom (any term from 1 hour to 10 years set when generating). The term starts at first activation; optional `redeem_by` for unused keys.
 - Ed25519 tokens (WebCrypto) carrying the license, machine binding, and the engine key.

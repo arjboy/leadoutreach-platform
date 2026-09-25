@@ -263,3 +263,16 @@ pre.tpl { background: var(--panel-2); border: 1px solid var(--border); border-ra
   .kv { grid-template-columns: 110px 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* brand wordmark (light/dark image swap) */
+.brand-logo img { height: 24px; width: auto; display: block; }
+.brand-logo .logo-dark { display: none; }
+:root[data-theme="dark"] .brand-logo .logo-light { display: none; }
+:root[data-theme="dark"] .brand-logo .logo-dark { display: block; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .brand-logo .logo-light { display: none; }
+  :root:not([data-theme="light"]) .brand-logo .logo-dark { display: block; }
+}
+.brand .brand-sub { font-size: 12px; font-weight: 600; opacity: .65; }
+.login-logo { margin-bottom: 16px; }
+.login-logo img { height: 34px; }
