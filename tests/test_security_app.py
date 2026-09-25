@@ -215,26 +215,8 @@ def test_the_promise_text_is_truthful_about_the_license_check_and_counts():
     for text in (pp.PROMISE_TEXT, pp.SHORT_TEXT):
         low = text.lower()
         assert "no servers" not in low and "no analytics" not in low and "no tracking" not in low, text
-        assert "license check" in low and "usage counts" in low and "settings" in low
+        assert "license check" in low and "usage data" in low and "settings" in low
     assert "counts only, never lead or message content" in pp.PROMISE_TEXT
-
-
-def test_activation_dialog_calls_back_and_shows_errors(qapp):
-    from leadgen.ui.license_dialog import ActivationDialog
-    calls = []
-
-    def fn(key, share):
-        calls.append((key, share))
-        return "That license key was not recognised." if key == "bad" else None
-
-    d = ActivationDialog("Not activated.", fn)
-    d.key.setText("bad")
-    d.submit()
-    assert calls == [("bad", True)] and "not recognised" in d.error.text() and d.result() == 0
-    d.share.setChecked(False)
-    d.key.setText("LGEN-AAAA")
-    d.submit()
-    assert calls[-1] == ("LGEN-AAAA", False) and d.result() == 1
 
 
 def test_owner_email_appears_only_as_a_support_line():

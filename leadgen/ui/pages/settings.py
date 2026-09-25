@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
+from ... import branding
 from ... import __version__, paths
 from ...services.scoring import LOW_RATING, rescore_all
 from .. import fmt, registry, theme
@@ -425,7 +426,7 @@ class AboutSection(Section):
         row.addWidget(LogoMark(40))
         col = QVBoxLayout()
         col.setSpacing(0)
-        col.addWidget(label("LeadGen", "h2"))
+        col.addWidget(label(branding.APP_NAME, "h2"))
         col.addWidget(label(f"Version {__version__}", "small"))
         row.addLayout(col, 1)
         card.add(row)

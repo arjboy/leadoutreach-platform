@@ -166,9 +166,9 @@ def test_engine_is_bound_to_loopback_only_and_version_is_pinned():
 
 
 def test_privacy_doc_contains_the_promise_and_every_network_row():
-    for phrase in ("everything stays on this computer except the license check and anonymous usage counts",
+    for phrase in ("everything stays on this computer except the license check and anonymous usage data",
                    "counts only, never lead or message content",
-                   "turn the usage counts off in Settings",
+                   "turn off usage data sharing in Settings",
                    "we never see, keep or sell your leads or messages",
                    "Windows Credential Manager", "never share or zip that folder",
                    "raw.githubusercontent.com", "SE_AVOID_STATS", "wa_version.json", "Google Maps",
@@ -176,7 +176,7 @@ def test_privacy_doc_contains_the_promise_and_every_network_row():
         assert phrase in PRIVACY, phrase
 
 
-@pytest.mark.parametrize("needle", ["Everything is stored locally", "Honest limits", "anonymous usage counts", "turn the usage counts off in Settings"])
+@pytest.mark.parametrize("needle", ["Everything is stored locally", "Honest limits", "anonymous usage data", "turn off usage data sharing in Settings"])
 def test_ui_text_matches_the_promise(needle):
     """The panel copy (added with the UI) must carry the same sentences as PRIVACY.md."""
     try:

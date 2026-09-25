@@ -10,9 +10,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ... import branding
 from .. import icons, theme
 from ..widgets import Illustration, button, label
 from ..widgets.sidebar import LogoMark
+from ..widgets.window_chrome import ChromeMixin
+from .activation import ActivationPage
 
 STEPS = ("Welcome", "About you", "Region", "First project", "Appearance", "Chrome", "Done")
 DEFAULT_PROJECT = "My first project"
@@ -37,17 +40,20 @@ class _Stepper(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self.current = 0
+        self.total = len(STEPS)
         self.setFixedHeight(28)
         theme.on_change(lambda *_: self.update(), self)
 
-    def set_current(self, i: int) -> None:
+    def set_current(self, i: int, total: int | None = None) -> None:
         self.current = i
+        if total is not None:
+            self.total = total
         self.update()
 
     def paintEvent(self, _e) -> None:  # noqa: N802
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        n = len(STEPS)
+        n = self.total
         gap = 6
         w = (self.width() - gap * (n - 1)) / n
         for i in range(n):
@@ -125,15 +131,19 @@ class ThemeCard(QPushButton):
         p.end()
 
 
-class Wizard(QWidget):
+class Wizard(ChromeMixin, QWidget):
     done = Signal()
+    quitRequested = Signal()
 
-    def __init__(self, ctx) -> None:
+    def __init__(self, ctx, backend=None, gate: tuple[str, str] | None = None) -> None:
+        """``backend`` (release channel, not licensed yet) adds the activation page as step 0, before Welcome."""
         super().__init__()
         self.ctx = ctx
+        self.backend, self.gate = backend, gate
+        self.offset = 1 if backend is not None else 0
         self.setObjectName("AppRoot")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setWindowTitle("Welcome to LeadGen")
+        self.setWindowTitle(f"Welcome to {branding.APP_NAME}")
         self.resize(980, 640)
         self.setMinimumSize(860, 580)
         root = QHBoxLayout(self)
@@ -151,7 +161,7 @@ class Wizard(QWidget):
         brand = QHBoxLayout()
         brand.setSpacing(10)
         brand.addWidget(LogoMark(30))
-        wm = label("LeadGen", "h3")
+        wm = label(branding.APP_NAME, "h3")
         wm.setStyleSheet("font-size: 16px; font-weight: 700;")
         brand.addWidget(wm)
         brand.addStretch(1)
@@ -166,7 +176,7 @@ class Wizard(QWidget):
                            "to contact first.", "muted", wrap=True))
         sl.addStretch(2)
         sl.addWidget(label("Your leads and messages stay in the data folder next to the app. Only the license check and anonymous "
-                           "usage counts (you can turn them off in Settings) go online.", "faint", wrap=True))
+                           "usage data (you can turn it off in Settings) go online.", "faint", wrap=True))
         root.addWidget(side)
 
         # right: steps
@@ -192,8 +202,16 @@ class Wizard(QWidget):
         root.addLayout(main, 1)
 
         self._build_pages()
+        self.act_page = None
+        if backend is not None:
+            code, msg = gate or (None, "")
+            self.act_page = ActivationPage(ctx, backend, code, msg, embedded=True)
+            self.pages.addWidget(self.act_page)          # last in the stack, so the step indices below are unchanged
+            self.act_page.activated.connect(lambda _r: self._show(0))
+            self.act_page.quitRequested.connect(self.quitRequested.emit)
         self.index = 0
-        self._show(0)
+        self._show(-1 if backend is not None else 0)
+        self.init_chrome(caption_h=40)      # frameless: floating minimize/maximize/close, header is draggable
 
     # ---- pages ------------------------------------------------------------------
     def _page(self, title: str, body: str = "") -> tuple[QWidget, QVBoxLayout]:
@@ -211,7 +229,7 @@ class Wizard(QWidget):
         return w, lay
 
     def _build_pages(self) -> None:
-        _, l0 = self._page("Welcome to LeadGen", "A few quick questions and you're ready to find your first leads. "
+        _, l0 = self._page(f"Welcome to {branding.APP_NAME}", "A few quick questions and you're ready to find your first leads. "
                            "It takes under a minute.")
         for ic, t, s in (("search", "Find", "Search Google Maps for businesses in any niche and city."),
                          ("flame", "Prioritise", "Every lead gets a score so you call the right people first."),
@@ -310,7 +328,7 @@ class Wizard(QWidget):
         l3.addStretch(1)
         self._pick_theme(theme.manager().mode, apply=False)
 
-        _, l4 = self._page("Check for Google Chrome", "LeadGen searches Google Maps using the Chrome browser on this "
+        _, l4 = self._page("Check for Google Chrome", f"{branding.APP_NAME} searches Google Maps using the Chrome browser on this "
                            "computer. Nothing is installed.")
         self.chrome_box = QFrame()
         self.chrome_box.setProperty("card", True)
@@ -376,12 +394,19 @@ class Wizard(QWidget):
 
     def _show(self, i: int) -> None:
         self.index = i
-        self.pages.setCurrentIndex(i)
-        self.stepper.set_current(i)
-        self.step_label.setText(f"Step {i + 1} of {len(STEPS)}")
+        total = len(STEPS) + self.offset
+        if i < 0:                                   # activation: it has its own Activate / Quit buttons
+            self.pages.setCurrentWidget(self.act_page)
+        else:
+            self.pages.setCurrentIndex(i)
+        self.stepper.set_current(i + self.offset, total)
+        self.step_label.setText(f"Step {i + self.offset + 1} of {total}")
         self.back_btn.setVisible(0 < i < len(STEPS))
-        self.next_btn.setText({0: "Get started", len(STEPS) - 1: "Open LeadGen"}.get(i, "Continue"))
+        self.next_btn.setVisible(i >= 0)
+        self.next_btn.setText({0: "Get started", len(STEPS) - 1: f"Open {branding.APP_NAME}"}.get(i, "Continue"))
         self._validate()
+        if i < 0:
+            self.act_page.focus_key()
         if i == 1:
             self.name.setFocus()
         if i == 3:

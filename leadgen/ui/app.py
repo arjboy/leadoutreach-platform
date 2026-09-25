@@ -8,7 +8,9 @@ from PySide6.QtCore import Qt
 
 from PySide6.QtWidgets import QApplication
 
+from .. import branding
 from . import theme
+from .pages.activation import ActivationResult
 
 
 def create_app(argv: list[str] | None = None) -> QApplication:
@@ -16,18 +18,22 @@ def create_app(argv: list[str] | None = None) -> QApplication:
     if app is None:
         QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
         app = QApplication(argv if argv is not None else sys.argv[:1])
-    app.setApplicationName("LeadGen")
-    app.setApplicationDisplayName("LeadGen")
+    app.setApplicationName(branding.APP_NAME)
+    app.setApplicationDisplayName(branding.APP_NAME)
     app.setStyle("Fusion")
     theme.load_fonts()
     theme.manager()
     return app
 
 
-def build(repo, show: bool = True):
-    """Create context + either the first-run wizard or the main window. Returns (ctx, window, wizard)."""
+def build(repo, show: bool = True, license_gate: tuple[str, str] | None = None, backend=None, on_quit=None):
+    """Create context + the first-run wizard, the lock screen, or the main window. Returns (ctx, state).
+
+    ``license_gate`` is (code, message) when the release channel found no valid license, else None (dev channel,
+    or already licensed). Not set up yet: activation becomes the wizard's first step. Already set up: the same page
+    fills the window and no app page exists until it succeeds."""
     from .context import AppContext
-    from .main_window import MainWindow
+    from .main_window import LockedWindow, MainWindow
     from .pages.wizard import Wizard, first_run_needed
 
     from . import runtime
@@ -54,9 +60,24 @@ def build(repo, show: bool = True):
             w.show()
         return w
 
-    if first_run_needed(repo):
-        wiz = Wizard(ctx)
+    if license_gate and backend is not None and not first_run_needed(repo):
+        lock = LockedWindow(ctx, backend, *license_gate)
+        state["window"] = lock
+        if on_quit:
+            lock.quitRequested.connect(on_quit)
+
+        def unlocked() -> None:
+            open_main()
+            lock.close()
+            lock.deleteLater()
+        lock.unlocked.connect(unlocked)
+        if show:
+            lock.show()
+    elif first_run_needed(repo):
+        wiz = Wizard(ctx, backend=backend if license_gate else None, gate=license_gate)
         state["wizard"] = wiz
+        if on_quit:
+            wiz.quitRequested.connect(on_quit)
 
         def finished() -> None:
             open_main()
@@ -88,16 +109,16 @@ def channel() -> str:
     return (os.environ.get("LEADGEN_CHANNEL") or "release").strip().lower()
 
 
-def license_gate() -> str | None:
-    """Startup license guard for the RELEASE channel. Returns None when the app may run, else the plain-language
-    reason it must not (fails closed). The dev channel never imports or calls the licensing package."""
+def license_gate_detail() -> tuple[str, str] | None:
+    """Startup license guard for the RELEASE channel. None when the app may run, else (reason code, plain-language
+    reason) - it fails closed. The dev channel never imports or calls the licensing package."""
     if channel() == "dev":
         return None
     try:
         from ..licensing import guard
         from ..licensing.errors import LicenseError
     except Exception as e:  # noqa: BLE001 - a release build without its licensing package must not run
-        return f"License check unavailable ({type(e).__name__})."
+        return "unavailable", f"License check unavailable ({type(e).__name__})."
     try:
         try:
             guard.require_license()
@@ -110,42 +131,70 @@ def license_gate() -> str | None:
             guard.invalidate()
             guard.require_license(check_integrity=False)
     except LicenseError as e:
-        return str(e) or "This copy of LeadGen is not licensed."
+        return e.code, str(e) or "This copy is not licensed."
     except Exception as e:  # noqa: BLE001
-        return f"License check failed ({type(e).__name__})."
+        return "unavailable", f"License check failed ({type(e).__name__})."
     return None
 
 
-def activate_license(key: str, share_usage: bool = True) -> str | None:
-    """Release channel: activate ``key`` with the license server. None on success, else a plain-language reason."""
-    try:
-        from ..licensing import client, guard
-        from ..licensing.errors import LicenseError
-    except Exception as e:  # noqa: BLE001
-        return f"License check unavailable ({type(e).__name__})."
-    try:
-        client.get_client().activate(key, stats_opt_in=bool(share_usage))
-        guard.invalidate()
-    except LicenseError as e:
-        return str(e) or "That license key could not be activated."
-    except Exception as e:  # noqa: BLE001
-        return f"Activation failed ({type(e).__name__})."
-    return None
+def license_gate() -> str | None:
+    """Plain-language reason the app must not run, or None when it may."""
+    d = license_gate_detail()
+    return d[1] if d else None
+
+
+class LicenseBackend:
+    """What the activation page talks to (the page itself never imports the licensing package)."""
+
+    def validate(self, text: str) -> bool:
+        from ..licensing.keyformat import normalize_key
+        return normalize_key(text) is not None
+
+    def _result(self, st) -> ActivationResult:
+        if st.valid:
+            return ActivationResult(True, "ok", "", st.plan, None if st.is_lifetime else st.days_left)
+        return ActivationResult(False, st.reason, st.message)
+
+    def activate(self, key: str, share_usage: bool = True) -> ActivationResult:
+        try:
+            from ..licensing import client, guard
+            from ..licensing.errors import LicenseError
+        except Exception as e:  # noqa: BLE001
+            return ActivationResult(False, "unavailable", f"License check unavailable ({type(e).__name__}).")
+        try:
+            st = client.get_client().activate(key, stats_opt_in=bool(share_usage))
+            guard.invalidate()
+        except LicenseError as e:
+            return ActivationResult(False, e.code, str(e))
+        except Exception as e:  # noqa: BLE001
+            return ActivationResult(False, "server_error", f"Activation failed ({type(e).__name__}).")
+        return self._result(st)
+
+    def recheck(self) -> ActivationResult:
+        """'Try again' with no key typed: one online check of the license already on this computer."""
+        d = license_gate_detail()
+        if d is None:
+            try:
+                from ..licensing import client
+                return self._result(client.get_client().status())
+            except Exception:  # noqa: BLE001
+                return ActivationResult(True)
+        return ActivationResult(False, d[0], d[1])
 
 
 _HARD_DENIALS = ("revoked", "expired", "machine_mismatch", "key_already_used", "bad_token", "tampered",
                  "clock_tampered", "integrity")
 
 
-def start_license_background(app) -> None:
+def start_license_background(app, on_denied=None) -> None:
     """Release channel: count this launch, then check in with the license server now and about every 6 hours
-    (renews the offline window, picks up revocation, sends the optional usage counts). A hard denial closes the app;
-    plain network trouble never does (the offline grace covers it). Dev channel: does nothing."""
+    (renews the offline window, picks up revocation, sends the optional usage counts). A hard denial calls
+    ``on_denied(code, message)`` (the app shows the lock screen); plain network trouble never does (the offline grace
+    covers it). Dev channel: does nothing."""
     if channel() == "dev":
         return
     try:
         from PySide6.QtCore import QObject, Signal
-        from PySide6.QtWidgets import QMessageBox
         from ..licensing import client as license_client, refresher, usage
     except Exception:  # noqa: BLE001 - the startup gate already refused a build without licensing
         return
@@ -165,8 +214,10 @@ def start_license_background(app) -> None:
 
     def handle(st, _err) -> None:
         if not st.valid and st.reason in _HARD_DENIALS:
-            QMessageBox.critical(None, "LeadGen license", st.message or "This copy of LeadGen is no longer licensed.")
-            app.quit()
+            if on_denied is not None:
+                on_denied(st.reason, st.message)
+            else:
+                app.quit()
 
     bridge.status.connect(handle)
     worker = refresher.BackgroundRefresher(c, on_status)
@@ -175,46 +226,41 @@ def start_license_background(app) -> None:
     app._leadgen_license = (bridge, worker)   # keep alive
 
 
-def _needs_activation_prompt(blocked: str) -> bool:
-    """Offer the key prompt unless the block is a tamper/integrity failure (activating cannot fix those)."""
-    low = blocked.lower()
-    return not any(w in low for w in ("integrity", "tamper", "unavailable", "reinstall", "modified"))
-
-
 def run(argv: list[str] | None = None) -> int:
     from ..db.repo import Repo
+    from .main_window import LockedWindow
 
     app = create_app(argv)
-    blocked = license_gate()
-    share_choice: bool | None = None
-    if blocked and _needs_activation_prompt(blocked):
-        from .license_dialog import ActivationDialog
-
-        def do_activate(key: str, share: bool) -> str | None:
-            nonlocal share_choice
-            err = activate_license(key, share)
-            if err is None:
-                share_choice = share
-            return err
-        dlg = ActivationDialog(blocked, do_activate)
-        if dlg.exec() == ActivationDialog.DialogCode.Accepted:
-            blocked = license_gate()
-    if blocked:
-        from PySide6.QtWidgets import QMessageBox
-        QMessageBox.critical(None, "LeadGen license", blocked)
-        return 2
     repo = Repo()
-    if share_choice is not None:
-        from .. import usage_setting
-        usage_setting.set_enabled(repo, share_choice)
-    ctx, state = build(repo)
+    gate = license_gate_detail()
+    backend = LicenseBackend() if gate else None
+    ctx, state = build(repo, license_gate=gate, backend=backend, on_quit=app.quit)
     win = state.get("window")
     if win is not None and "--minimized" in (argv or sys.argv) or "--minimized" in sys.argv:
         tray = getattr(ctx, "tray", None)
         if win is not None and tray is not None and tray.is_active():
             win.hide()
     app._leadgen_state = (ctx, state)  # keep references alive
-    start_license_background(app)
+
+    def denied(code: str, message: str) -> None:
+        """A running copy lost its license: hide the app and show the activation page in its place."""
+        cur = state.get("window")
+        if cur is None or isinstance(cur, LockedWindow) or state.get("locked") is not None:
+            return
+        cur.hide()
+        lock = LockedWindow(ctx, LicenseBackend(), code, message)
+        state["locked"] = lock
+        lock.quitRequested.connect(app.quit)
+
+        def back() -> None:
+            state["locked"] = None
+            lock.close()
+            lock.deleteLater()
+            cur.show()
+        lock.unlocked.connect(back)
+        lock.show()
+
+    start_license_background(app, on_denied=denied)
     app.aboutToQuit.connect(lambda: shutdown(ctx))
     code = app.exec()
     shutdown(ctx)

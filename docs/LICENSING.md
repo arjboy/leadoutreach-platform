@@ -138,15 +138,23 @@ and failed, number of projects/WhatsApp accounts/email accounts, OS name and app
 include names, phone numbers, e-mail addresses, message text or any other content. The heartbeat also
 downloads announcements and release info.
 
-**Detailed disclosure** (the shipped panel text is shorter: "everything stays on this computer except the license check and anonymous usage counts (counts only, never lead or message content)... you can turn the usage counts off in Settings"; the switch is Settings > General > Privacy, setting `share_usage_stats`):
+**Detailed disclosure** (the shipped panel text is shorter: "everything stays on this computer except the license check and anonymous usage data (counts only, never lead or message content)... you can turn off usage data sharing in Settings"; the switch is labelled "Share anonymous usage data to help improve the app" with a collapsed "What's shared?" line that lists the counts and says no lead names, phone numbers, emails or message text are sent, and that turning it off sends only the license check; the switch is Settings > General > Privacy, setting `share_usage_stats`):
 
 > LeadGen talks to one server of ours, only for licensing: when you activate and about every six hours it
 > sends your license key (at activation), a scrambled hardware fingerprint, the app version and, unless you
-> turn it off in Settings, simple usage counts (numbers only, such as how many leads you have); the server
+> turn it off in Settings, simple usage data (counts only, such as how many leads you have); the server
 > also sees your IP address. Your leads, messages, contacts and accounts never leave your computer.
 
 Also note on the privacy panel that WhatsApp/e-mail traffic goes directly to WhatsApp/your mail provider,
 not through us, and that the app checks the license server for updates and announcements.
+
+## Activation screen
+
+There is no pop-up dialog. In a release build with no valid license, activation is the first step of the first-run
+wizard (before Welcome / About you); a copy that is already set up but whose license is missing, expired, revoked or
+failed the integrity check shows the same page full-window (`LockedWindow`, no app pages exist behind it) with the
+reason banner. The dev channel skips it. Code: `leadgen/ui/pages/activation.py`; the licensing package is only
+reached through `LicenseBackend` in `leadgen/ui/app.py`. The product name comes from `leadgen/branding.py` (`APP_NAME`).
 
 ## 8. Known limitations
 

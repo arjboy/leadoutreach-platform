@@ -12,14 +12,14 @@ from .base import button, label
 
 PROMISE_TEXT = (
     "Everything is stored locally on this computer (leads, messages, projects, accounts, settings) in the LeadGen "
-    "data folder, and everything stays on this computer except the license check and anonymous usage counts (counts "
-    "only, never lead or message content). You can turn the usage counts off in Settings. LeadGen has no user "
+    "data folder, and everything stays on this computer except the license check and anonymous usage data (counts "
+    "only, never lead or message content). You can turn off usage data sharing in Settings. LeadGen has no user "
     "account and no ads, and we never see, keep or sell your leads or messages. Data also leaves your computer when "
     "YOU search Google Maps or send messages through your own WhatsApp/email accounts. Email passwords/tokens are "
     "kept in Windows Credential Manager. WhatsApp login sessions are saved inside the data folder - never share or "
     "zip that folder."
 )
-SHORT_TEXT = ("Your leads and messages stay on this computer. Only the license check and anonymous usage counts (which "
+SHORT_TEXT = ("Your leads and messages stay on this computer. Only the license check and anonymous usage data (which "
               "you can turn off in Settings) go online.")
 LIMITS_TITLE = "Honest limits"
 LIMITS_TEXT = (

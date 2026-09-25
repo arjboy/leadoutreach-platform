@@ -7,8 +7,8 @@ appears, or if this file stops describing one that exists. **If you add a networ
 ## What LeadGen promises (shown in the app: Outreach page and Settings > About)
 
 > Everything is stored locally on this computer (leads, messages, projects, accounts, settings) in the LeadGen data
-> folder, and everything stays on this computer except the license check and anonymous usage counts (counts only,
-> never lead or message content). You can turn the usage counts off in Settings. LeadGen has no user account and no
+> folder, and everything stays on this computer except the license check and anonymous usage data (counts only,
+> never lead or message content). You can turn off usage data sharing in Settings. LeadGen has no user account and no
 > ads, and we never see, keep or sell your leads or messages. Data also leaves your computer when YOU search Google
 > Maps or send messages through your own WhatsApp/email accounts. Email passwords/tokens are kept in Windows
 > Credential Manager. WhatsApp login sessions are saved inside the data folder - never share or zip that folder.
@@ -75,11 +75,11 @@ Things that were checked and closed:
 Release builds (`LEADGEN_CHANNEL` unset or `release`; a shipped build decides by its own executable name, not by the
 environment) run the license guard once at startup (`leadgen/ui/app.py` -> `leadgen/licensing/guard.py`). This is
 **the one network call to a LeadGen server** (row 9): activation, then a refresh about every 6 hours with optional
-anonymous usage counts and release notices. The server URL is set at release build time (the source placeholder is
+anonymous usage data (counts only) and release notices. The server URL is set at release build time (the source placeholder is
 `https://license.leadgen.invalid`; the release build script refuses to build while it is a placeholder). **Dev-channel
 builds never import or call it**, so nothing goes to a LeadGen server from a dev build.
 
-The usage counts are **on by default** and are disclosed in the privacy panel, in Settings > General > Privacy (the
+The usage data (counts only; the switch reads "Share anonymous usage data to help improve the app" and has a collapsed "What's shared?" line) is **on by default** and are disclosed in the privacy panel, in the activation screen, Settings > General > Privacy (the
 switch, stored as setting `share_usage_stats`) and here. Turning the switch off stops the counts immediately (the next
 refresh carries none and the server discards the last snapshot); the license check itself cannot be turned off because
 it is what makes the license work. `tests/test_privacy_audit.py` fails if anything other than the startup gate imports

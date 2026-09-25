@@ -257,6 +257,74 @@ def _shoot_projects(ctx, win, out: Path, mode: str, ids: dict[str, int]) -> list
     return shots
 
 
+def _shoot_activation(wctx, out: Path, mode: str) -> list[Path]:
+    """Activation as wizard step 0 (empty, typing, invalid, error, loading, success) and as the full-window lock screen."""
+    from .app import LicenseBackend
+    from .main_window import LockedWindow
+    from .pages import activation as act
+    from .pages.activation import ActivationResult
+    from .pages.wizard import Wizard
+
+    good = "LGEN-ABCD-EFGH-JKMN-PQRS-MM2K"           # a well-formed key (valid checksum) that no server knows
+
+    class Demo:
+        def validate(self, text):
+            return LicenseBackend().validate(text)
+
+        def activate(self, key, share):
+            return ActivationResult(False, "network")
+
+        recheck = activate
+
+    shots: list[Path] = []
+    old_delay = act.SUCCESS_DELAY_MS
+    act.SUCCESS_DELAY_MS = 10 ** 8                       # stay on the success screen for the picture
+    wiz = Wizard(wctx, backend=Demo(), gate=("not_activated", ""))
+    wiz.resize(1100, 700)
+    wiz.show()
+    page = wiz.act_page
+
+    def snap(name: str) -> None:
+        pump(120)
+        shots.append(grab(wiz, out / f"{mode}-activation-{name}.png"))
+
+    snap("empty")
+    page.key.setText("lgen abcd efgh")
+    snap("typing")
+    page.key.setText(good[:-1] + ("0" if good[-1] != "0" else "1"))
+    snap("invalid")
+    page.key.setText(good)
+    page.usage.more.setChecked(True)
+    snap("valid-whats-shared")
+    page.usage.more.setChecked(False)
+    page.show_error("key_already_used")
+    snap("error-used")
+    page.show_error("network")
+    snap("error-network")
+    page._busy = True
+    page.activate_btn.setText("Activating…")
+    page._set_status("Contacting the license server…", None, busy=True)
+    page._sync()
+    snap("loading")
+    page._busy = False
+    page._finished(page._token, ActivationResult(True, "ok", "", "year", 364.0))
+    snap("success")
+    wiz.close()
+    wiz.deleteLater()
+    pump(100)
+    for code, msg in (("expired", ""), ("revoked", ""), ("offline_expired", ""), ("integrity", "")):
+        lock = LockedWindow(wctx, Demo(), code, msg)
+        lock.resize(1100, 700)
+        lock.show()
+        pump(150)
+        shots.append(grab(lock, out / f"{mode}-activation-lockout-{code}.png"))
+        lock.close()
+        lock.deleteLater()
+        pump(100)
+    act.SUCCESS_DELAY_MS = old_delay
+    return shots
+
+
 def run(out_dir: str) -> list[Path]:
     from ..db.repo import Repo
     from .app import create_app
@@ -304,8 +372,9 @@ def run(out_dir: str) -> list[Path]:
             pwin.close()
             pwin.deleteLater()
             pump(100)
-            # first-run wizard
             wctx = AppContext(empty_repo)
+            shots += _shoot_activation(wctx, out, mode)
+            # first-run wizard
             wiz = Wizard(wctx)
             wiz.resize(1100, 700)
             wiz.show()

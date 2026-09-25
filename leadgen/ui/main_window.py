@@ -3,12 +3,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import QByteArray, Qt
+from PySide6.QtCore import QByteArray, Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QHBoxLayout, QMainWindow, QStackedWidget, QVBoxLayout, QWidget
 
+from .. import branding
 from . import registry, theme
 from .context import AppContext
+from .widgets.window_chrome import ChromeMixin
 from .widgets import CommandPalette, Command, Drawer, EmptyState, Sidebar, ToastManager, TopBar
 
 BOTTOM_KEYS = ("settings",)
@@ -25,12 +27,39 @@ class ComingSoon(QWidget):
                                  kind="history"))
 
 
-class MainWindow(QMainWindow):
+class LockedWindow(ChromeMixin, QMainWindow):
+    """Shown instead of the app when a set-up copy has no valid license. It holds ONLY the activation page: no
+    sidebar, no pages, nothing behind it (the real MainWindow is not built until activation succeeds)."""
+    quitRequested = Signal()
+    unlocked = Signal()
+
+    def __init__(self, ctx: AppContext, backend, code: str | None, message: str = "") -> None:
+        super().__init__()
+        from .pages.activation import ActivationPage
+        self.ctx = ctx
+        self.setWindowTitle(branding.APP_NAME)
+        self.setMinimumSize(860, 640)
+        self.resize(1100, 700)
+        root = QWidget()
+        root.setObjectName("AppRoot")
+        root.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setCentralWidget(root)
+        lay = QVBoxLayout(root)
+        lay.setContentsMargins(40, 32, 40, 32)
+        self.page = ActivationPage(ctx, backend, code, message)
+        lay.addWidget(self.page)
+        self.page.activated.connect(lambda _r: self.unlocked.emit())
+        self.page.quitRequested.connect(self.quitRequested.emit)
+        self.page.focus_key()
+        self.init_chrome(caption_h=40)          # frameless: floating minimize/maximize/close, header is draggable
+
+
+class MainWindow(ChromeMixin, QMainWindow):
     def __init__(self, ctx: AppContext) -> None:
         super().__init__()
         self.ctx = ctx
         ctx.window = self
-        self.setWindowTitle("LeadGen")
+        self.setWindowTitle(branding.APP_NAME)
         self.setMinimumSize(1100, 700)
         registry.load_extensions()
         from .pages import register_core_pages
@@ -83,6 +112,7 @@ class MainWindow(QMainWindow):
         theme.on_change(lambda *_: self.topbar.set_theme_mode(theme.manager().mode), self)
 
         self._shortcuts()
+        self.init_chrome(self.topbar.controls)   # frameless: the top bar carries the window buttons
         self._restore()
 
     # ---- nav ---------------------------------------------------------------

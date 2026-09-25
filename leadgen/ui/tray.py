@@ -13,6 +13,7 @@ from PySide6.QtCore import QObject, QTimer
 from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
+from .. import branding
 from . import icons
 
 log = logging.getLogger(__name__)
@@ -64,9 +65,9 @@ class TrayController(QObject):
     def _make_icon(self) -> QSystemTrayIcon:
         if self.icon is None:
             self.icon = QSystemTrayIcon(app_icon(), self)
-            self.icon.setToolTip("LeadGen")
+            self.icon.setToolTip(branding.APP_NAME)
             menu = QMenu()
-            act_open = QAction("Open LeadGen", menu)
+            act_open = QAction(f"Open {branding.APP_NAME}", menu)
             act_open.triggered.connect(self.show_window)
             act_quit = QAction("Quit LeadGen (stops schedules)", menu)
             act_quit.triggered.connect(self.quit)

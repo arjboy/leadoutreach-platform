@@ -5,6 +5,7 @@ from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QRectF, QSize, Qt, 
 from PySide6.QtGui import QFontMetrics, QPainter, QPainterPath
 from PySide6.QtWidgets import QHBoxLayout, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
+from ... import branding
 from .. import icons, theme
 from .base import button, label, set_prop
 
@@ -103,7 +104,7 @@ class Sidebar(QWidget):
         brand.setSpacing(10)
         self.logo = LogoMark()
         brand.addWidget(self.logo)
-        self.wordmark = label("LeadGen", "h3")
+        self.wordmark = label(branding.APP_NAME, "h3")
         self.wordmark.setStyleSheet("font-size: 15px; font-weight: 700;")
         brand.addWidget(self.wordmark, 1)
         self.collapse_btn = button("", "panel-left", "ghost", "sm", tooltip="Collapse sidebar")
