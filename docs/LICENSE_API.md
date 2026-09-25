@@ -145,13 +145,13 @@ validating (`machine_mismatch`).
                         "url": "https://..." , "starts_at": 1700000000, "expires_at": null,
                         "min_version": "1.0.0", "max_version": null, "plan": null } ],
   "release": { "latest_version": "1.3.0", "min_supported": "1.1.0", "download_url": "https://...",
-               "notes": "...", "mandatory": false },
+               "notes": "...", "mandatory": false, "enforce_after": null },
   "check_interval_seconds": 3600,
   "server_time": 1700000123
 }
 ```
 
-`transfers_remaining` (integer >= 0) is always present. `check_interval_seconds` is the server-configured period between background checks (dashboard Settings; clamped to 300..86400 by the server and again by the client; default 3600). The offline grace period is unaffected.
+`license` also carries `plan_name` (string or `null`) and `entitlements` (limits, features, policy; see `docs/ENTITLEMENTS.md`, which defines them and the `release.enforce_after` update semantics). Legacy keys return unlimited entitlements. `transfers_remaining` (integer >= 0) is always present. `check_interval_seconds` is the server-configured period between background checks (dashboard Settings; clamped to 300..86400 by the server and again by the client; default 3600). The offline grace period is unaffected.
 
 `expires_at` is `null` for `lifetime`. `term_seconds` is present only for `custom`. `announcements` may be empty; the server should already
 filter by `starts_at <= now < expires_at`, plan and `app_version` (client filters again). `url`,
@@ -174,6 +174,7 @@ HTTP status + uniform body `{ "error": { "code": "<code>", "message": "<plain la
 | `expired`           | 403  | term ended (or `redeem_by` passed)                             |
 | `machine_mismatch`  | 403  | validate/deactivate from a machine that is not the bound one   |
 | `no_transfers_left` | 403  | deactivate with `transfers_remaining` = 0                      |
+| `update_required`   | 426  | NEW activation from an `app_version` below `release.min_supported` or the license's `policy.min_app_version` (never returned by validate) |
 | `rate_limited`      | 429  | too many requests (also `Retry-After` header, seconds)         |
 | `server_error`      | 500  | unexpected server fault                                        |
 
@@ -190,8 +191,11 @@ the verifier NEVER re-serializes JSON). The Worker can use WebCrypto Ed25519. Th
 { "v": 1, "license_id": "lic_1", "plan": "week", "machine_hash": "<64 hex>",
   "parts": {"guid":"..","cpu":".."},
   "issued_at": 1700000000, "token_expires_at": 1700604800, "license_expires_at": null,
-  "features": ["core"], "engine_key": "<base64 of 32 bytes>", "offline_grace_days": 7 }
+  "features": ["core"], "engine_key": "<base64 of 32 bytes>", "offline_grace_days": 7,
+  "plan_name": "Trial", "ent": { "v": 1, "limits": {"..": null}, "features": {"..": true}, "policy": {"..": null} } }
 ```
+
+`plan_name` and `ent` (the entitlements object of `docs/ENTITLEMENTS.md`) are present on tokens issued by servers that support entitlements; a token without `ent` means "everything unlimited". `offline_grace_days` follows `ent.policy.offline_grace_days` when that is set. A second vector with `ent` is in `license-worker/test/fixtures/contract_vectors.json` (`entitlements_token_vector`); the Worker and the reference server both reproduce it byte for byte.
 
 - `token_expires_at = issued_at + offline_grace_days * 86400` (default 7 days). The client treats
   `token_expires_at` as the end of the offline grace period.
@@ -253,3 +257,7 @@ Optional real-time channel; `/v1/validate` remains the source of truth (it retur
 - Server messages (JSON text): `{"type":"hello"}` after accept; `{"type":"announcement","id","level","title","body","url"?,"min_version"?,"max_version"?,"plan"?}` when an admin publishes a live announcement (only to sockets whose plan/version match); `{"type":"refresh"}` after an announcement is edited/deleted, a release notice is published, or (followed by close code 4003) the license is revoked or its device reset.
 - Client messages: none except `ping`. Frames over 256 bytes close the socket (1009); more than 12 frames per minute close it (1008).
 - Admin: `GET /admin/api/live` (connected estimate per shard), `GET|PUT /admin/api/settings` (`check_interval_seconds`), `POST /admin/api/email-customers/preview|send` and `GET|POST /admin/api/email-optouts` (service-notice e-mail; recipients are customers with a stored e-mail on an active/unredeemed license, deduplicated, opted-out addresses excluded; `send` needs `confirm_count` equal to the current recipient count and uses Resend's batch API when `RESEND_API_KEY` and `FROM_EMAIL` are set, otherwise `preview` returns a BCC list, CSV and ready subject/body).
+
+## 9. Store integrations and plan templates (Cloudflare Worker only)
+
+`POST /v1/integrations/{order|shopify|woocommerce|stripe|razorpay}` receive signed purchase webhooks and issue/e-mail keys; each answers `404` until its secret exists. Admin: `/admin/api/plans`, `/skus`, `/orders`, `/integrations`, `PATCH /licenses/:id/entitlements`, `POST /licenses/bulk-entitlements`, and `plan_id` (+ per-key `entitlements` overrides, `quantity`) on `POST /licenses/generate`. Details, payloads and setup steps: `docs/INTEGRATIONS.md`; the entitlement fields: `docs/ENTITLEMENTS.md`. The reference server implements only the client-facing part (entitlements in token/responses, `update_required`, `enforce_after`).
