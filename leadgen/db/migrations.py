@@ -283,7 +283,20 @@ CREATE TABLE schedule_runs (
 CREATE INDEX ix_sched_runs ON schedule_runs(schedule_id, id);
 """
 
-MIGRATIONS: list[tuple[int, str]] = [(1, _V1), (2, _V2), (3, _V3), (4, _V4)]
+# v5: plan-usage counters (services/usage_meter.py). One row per (scope, period, metric); `mac` is an HMAC under a
+# per-install key, so a hand-edited or damaged row is detected and counts as "limit reached", not zero.
+_V5 = """
+CREATE TABLE usage_counters (
+  scope TEXT NOT NULL,
+  day TEXT NOT NULL,
+  metric TEXT NOT NULL,
+  count INTEGER NOT NULL DEFAULT 0,
+  mac TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (scope, day, metric)
+);
+"""
+
+MIGRATIONS: list[tuple[int, str]] = [(1, _V1), (2, _V2), (3, _V3), (4, _V4), (5, _V5)]
 
 
 def current_version(db: Database) -> int:
