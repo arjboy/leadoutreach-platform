@@ -138,3 +138,31 @@ describe("delete dry run", () => {
     expect(a.length).toBe(0);
   });
 });
+
+describe("devices: hide inactive + remove records", () => {
+  const setup = async () => {
+    const a = await makeKey("year"); await activate(a.key, machine("a"));
+    const b = await makeKey("year"); await activate(b.key, machine("b"));
+    await admin("POST", `/licenses/${b.id}/revoke`);
+    return { a, b };
+  };
+  it("lists only live devices by default; include_inactive shows all; overview follows", async () => {
+    await setup();
+    expect((await admin("GET", "/devices?active=all")).body.total).toBe(1);
+    expect((await admin("GET", "/devices?active=all&include_inactive=1")).body.total).toBe(2);
+    expect((await admin("GET", "/stats/overview")).body.devices.total).toBe(1);
+  });
+  it("removes revoked device records only, never the license or active devices; idempotent", async () => {
+    const { a, b } = await setup();
+    const devs = (await admin("GET", "/devices?active=all&include_inactive=1")).body.devices;
+    const dA = devs.find((d: any) => d.license_id === a.id).id, dB = devs.find((d: any) => d.license_id === b.id).id;
+    expect((await admin("DELETE", `/devices/${dA}?confirm=true`)).body).toEqual({ removed: 0, skipped_active: 1, not_found: 0 });
+    expect((await admin("POST", "/devices/remove-inactive", { dry_run: true })).body.would_remove).toBe(1);
+    expect((await admin("POST", "/devices/remove-inactive", {})).status).toBe(400);
+    expect((await admin("POST", "/devices/remove-inactive", { confirm: true })).body.removed).toBe(1);
+    expect((await admin("DELETE", `/devices/${dB}?confirm=true`)).body.not_found).toBe(1);
+    expect(await count("devices", b.id)).toBe(0);
+    expect(await count("devices", a.id)).toBe(1);
+    expect((await admin("GET", `/licenses/${b.id}`)).status).toBe(200);
+  });
+});

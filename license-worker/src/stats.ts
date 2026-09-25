@@ -27,7 +27,7 @@ export async function overview(env: Env, now: number) {
     env.DB.prepare(
       `SELECT COUNT(*) AS total,
          COALESCE(SUM(last_seen >= ?1),0) AS d24, COALESCE(SUM(last_seen >= ?2),0) AS d7, COALESCE(SUM(last_seen >= ?3),0) AS d30
-       FROM devices WHERE released_at IS NULL`,
+       FROM devices WHERE released_at IS NULL AND license_id IN (SELECT id FROM licenses WHERE status NOT IN ('revoked','expired'))`,
     ).bind(d24, d7, d30),
     env.DB.prepare("SELECT status, COUNT(*) AS n FROM licenses GROUP BY status"),
     env.DB.prepare("SELECT plan, COUNT(*) AS n FROM licenses GROUP BY plan"),
@@ -38,11 +38,11 @@ export async function overview(env: Env, now: number) {
     ).bind(now, now + 7 * DAY),
     env.DB.prepare(
       `SELECT COALESCE(app_version,'unknown') AS version, COUNT(*) AS n FROM devices
-       WHERE released_at IS NULL AND last_seen >= ?1 GROUP BY 1 ORDER BY n DESC LIMIT 20`,
+       WHERE released_at IS NULL AND last_seen >= ?1 AND license_id IN (SELECT id FROM licenses WHERE status NOT IN ('revoked','expired')) GROUP BY 1 ORDER BY n DESC LIMIT 20`,
     ).bind(d30),
     env.DB.prepare(
       `SELECT COALESCE(country,'??') AS country, COUNT(*) AS n FROM devices
-       WHERE released_at IS NULL AND last_seen >= ?1 GROUP BY 1 ORDER BY n DESC LIMIT 20`,
+       WHERE released_at IS NULL AND last_seen >= ?1 AND license_id IN (SELECT id FROM licenses WHERE status NOT IN ('revoked','expired')) GROUP BY 1 ORDER BY n DESC LIMIT 20`,
     ).bind(d30),
     env.DB.prepare(
       `SELECT COUNT(*) AS opted_in_licenses,
@@ -160,9 +160,10 @@ export async function heavyUsers(env: Env, now: number, limit = 20) {
   return { users: r.results };
 }
 
-export async function deviceList(env: Env, now: number, window: string, limit: number, offset: number) {
+export async function deviceList(env: Env, now: number, window: string, limit: number, offset: number, includeInactive = false) {
+  const live = includeInactive ? "" : " AND l.status NOT IN ('revoked','expired')";
   const span = window === "24h" ? DAY : window === "7d" ? 7 * DAY : window === "30d" ? 30 * DAY : null;
-  const where = span ? "d.released_at IS NULL AND d.last_seen >= ?1" : "d.released_at IS NULL";
+  const where = (span ? "d.released_at IS NULL AND d.last_seen >= ?1" : "d.released_at IS NULL") + live;
   const stmt = env.DB.prepare(
     `SELECT d.id, d.license_id, d.first_seen, d.last_seen, d.country, d.app_version, d.os, l.key_hint, l.plan,
        l.status, l.customer_name, l.stats_opt_in, l.usage_json, substr(d.machine_hash,1,10) AS machine_short
@@ -171,8 +172,8 @@ export async function deviceList(env: Env, now: number, window: string, limit: n
   );
   const r = await (span ? stmt.bind(now - span, limit, offset) : stmt.bind(limit, offset)).all();
   const cnt = await (span
-    ? env.DB.prepare("SELECT COUNT(*) AS n FROM devices d WHERE d.released_at IS NULL AND d.last_seen >= ?1").bind(now - span)
-    : env.DB.prepare("SELECT COUNT(*) AS n FROM devices d WHERE d.released_at IS NULL")
+    ? env.DB.prepare("SELECT COUNT(*) AS n FROM devices d JOIN licenses l ON l.id = d.license_id WHERE d.released_at IS NULL AND d.last_seen >= ?1" + live).bind(now - span)
+    : env.DB.prepare("SELECT COUNT(*) AS n FROM devices d JOIN licenses l ON l.id = d.license_id WHERE d.released_at IS NULL" + live)
   ).first<{ n: number }>();
   const devices = (r.results as any[]).map((x) => {
     let usage = null;

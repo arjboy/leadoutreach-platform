@@ -403,6 +403,44 @@ async function deleteLicenses(c: AC, b: Record<string, any>, single: string | nu
   return json({ deleted: targets.length, skipped_active: skippedActive, not_found: notFound });
 }
 
+// ------------------------------------------------------------ device record removal
+
+/**
+ * Remove device records (and their usage rows) that belong to REVOKED or EXPIRED licenses only.
+ * Never touches the license itself and never anything of an active or unused license.
+ * Body: { device_id } or { all_inactive: true }, plus confirm:true (or dry_run:true to just count).
+ */
+async function removeDevices(c: AC, b: Record<string, any>, single: number | null) {
+  const dry = b.dry_run === true;
+  if (!dry) {
+    const wait = await hit(c.env, "admindelete:" + c.ipHash, 60, 30);
+    if (wait) throw new HttpError(429, "rate_limited", "Too many requests", { "retry-after": String(wait) });
+    if (b.confirm !== true) throw bad("confirm:true is required");
+  }
+  if (single === null && b.all_inactive !== true) throw bad("Send all_inactive:true");
+  await materializeExpiry(c.env, c.now);
+  const base = "FROM devices d JOIN licenses l ON l.id = d.license_id";
+  const r =
+    single !== null
+      ? await c.env.DB.prepare(`SELECT d.id, l.status ${base} WHERE d.id = ?1`).bind(single).all<{ id: number; status: string }>()
+      : await c.env.DB.prepare(`SELECT d.id, l.status ${base} WHERE l.status IN ('revoked','expired') LIMIT 5000`).all<{ id: number; status: string }>();
+  const rows = r.results ?? [];
+  const targets = rows.filter((x) => x.status === "revoked" || x.status === "expired");
+  const skippedActive = rows.length - targets.length;
+  const notFound = single !== null && rows.length === 0 ? 1 : 0;
+  if (dry) return json({ dry_run: true, would_remove: targets.length, skipped_active: skippedActive, not_found: notFound });
+  const stmts: D1PreparedStatement[] = [];
+  for (const part of chunk(targets.map((x) => x.id), 50)) {
+    const q = part.map(() => "?").join(",");
+    for (const t of ["usage_reports", "usage_daily", "devices"]) {
+      stmts.push(c.env.DB.prepare(`DELETE FROM ${t} WHERE ${t === "devices" ? "id" : "device_id"} IN (${q})`).bind(...part));
+    }
+  }
+  if (stmts.length) await c.env.DB.batch(stmts);
+  await audit(c, "device_remove", null, { removed: targets.length, skipped_active: skippedActive, not_found: notFound, mode: single !== null ? "single" : "all_inactive" });
+  return json({ removed: targets.length, skipped_active: skippedActive, not_found: notFound });
+}
+
 async function resetDevice(c: AC, id: string) {
   const l = await getLicense(c.env, id);
   if (l.status === "revoked") throw new HttpError(409, "conflict", "Unrevoke the license first");
@@ -676,10 +714,16 @@ async function route(c: AC, path: string): Promise<Response> {
       return json({ versions: o.versions, countries: o.countries, usage: o.usage }[sub]);
     }
   }
+  if (s0 === "devices" && seg[1] === "remove-inactive" && seg.length === 2 && m === "POST") return removeDevices(c, { ...(await body(c.req)), all_inactive: true }, null);
+  if (s0 === "devices" && seg.length === 2 && m === "DELETE" && /^[0-9]{1,12}$/.test(seg[1])) {
+    const b = await body(c.req);
+    if (q.get("confirm") === "true") b.confirm = true;
+    return removeDevices(c, b, parseInt(seg[1], 10));
+  }
   if (s0 === "devices" && m === "GET") {
     const limit = Math.min(200, Math.max(1, parseInt(q.get("limit") || "50", 10) || 50));
     const offset = Math.max(0, parseInt(q.get("offset") || "0", 10) || 0);
-    return json(await deviceList(c.env, c.now, q.get("active") || "all", limit, offset));
+    return json(await deviceList(c.env, c.now, q.get("active") || "all", limit, offset, q.get("include_inactive") === "1"));
   }
   if (s0 === "licenses") {
     if (seg.length === 1) {

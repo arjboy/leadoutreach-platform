@@ -256,7 +256,7 @@ describe("usage ingest, rollups and stats", () => {
     expect(o.licenses.by_plan).toEqual({ week: 1, year: 1, lifetime: 1, custom: 0 });
     expect(o.licenses.total).toBe(3);
     expect(o.licenses.unredeemed).toBe(1);
-    expect(o.devices).toMatchObject({ total: 2, active_24h: 1, active_7d: 1, active_30d: 2 });
+    expect(o.devices).toMatchObject({ total: 1, active_24h: 1, active_7d: 1, active_30d: 1 });
     expect(o.versions.find((v: any) => v.version === "1.3.0").n).toBe(1);
     expect(o.usage.leads_total).toBe(1250); // sum of opted-in ACTIVE licenses' latest counters
     expect(o.usage.last_30d.leads).toBe(350);
@@ -277,7 +277,7 @@ describe("usage ingest, rollups and stats", () => {
     expect(devs.total).toBe(1);
     expect(devs.devices[0]).toMatchObject({ license_id: k1.id, app_version: "1.3.0", os: "Windows 11" });
     expect(devs.devices[0].usage.leads_total).toBe(1250);
-    expect((await admin("GET", "/devices?active=30d")).body.total).toBe(2);
+    expect((await admin("GET", "/devices?active=30d")).body.total).toBe(1);
 
     const heavy = (await admin("GET", "/stats/heavy-users")).body.users;
     expect(heavy[0]).toMatchObject({ id: k1.id, leads_added: 350, messages_sent: 130 });

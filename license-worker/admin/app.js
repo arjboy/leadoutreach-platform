@@ -177,6 +177,43 @@ async function viewOverview() {
 
 // ------------------------------------------------------------------ licenses
 const licState = { q: "", status: "", plan: "", offset: 0, batch: "" };
+const sel = new Map(); // selected licenses: id -> { id, status }
+
+/** Styled delete confirmation. `byStatus` is {status: n}; active keys need a typed DELETE. Resolves true when deleted. */
+function deleteDialog({ byStatus, request, title = "Delete license keys?" }) {
+  return new Promise((resolve) => {
+    const total = Object.values(byStatus).reduce((a, b) => a + b, 0);
+    const active = byStatus.active || 0;
+    let finished = false;
+    const typed = h("input", { class: "input", placeholder: "Type DELETE to confirm", "aria-label": "Type DELETE to confirm", autocomplete: "off", style: { marginTop: "10px" } });
+    const go = h("button", { class: "btn danger", "data-role": "confirm-delete", disabled: active > 0 }, `Delete ${fmtNum(total)} key${total === 1 ? "" : "s"}`);
+    const cancel = h("button", { class: "btn" }, "Cancel");
+    const body = h("div", null,
+      h("p", { style: { margin: "0 0 10px" } }, `${fmtNum(total)} license key${total === 1 ? "" : "s"} will be permanently deleted, along with their devices, usage history and activation log.`),
+      h("div", { class: "row", style: { marginBottom: "10px" } }, Object.entries(byStatus).map(([st, n]) => h("span", { class: "row", style: { gap: "6px" } }, statusBadge(st), h("span", null, fmtNum(n))))),
+      h("p", { class: "muted small", style: { margin: 0 } }, "This cannot be undone. A deleted key can never be activated again."),
+      active > 0 ? h("div", { class: "notice-danger" }, h("strong", null, `${fmtNum(active)} of these ${active === 1 ? "is" : "are"} ACTIVE. `), "The customer's app will stop working at its next check. This cannot be undone.", typed) : null);
+    if (active > 0) typed.addEventListener("input", () => { go.disabled = typed.value.trim() !== "DELETE"; });
+    const d = dialog({ title, body, actions: [{ el: cancel }, { el: go }], onClose: () => { if (!finished) resolve(false); } });
+    cancel.onclick = () => d.close();
+    go.onclick = async () => {
+      go.disabled = true; cancel.disabled = true;
+      try {
+        const r = await api("POST", "/licenses/bulk-delete", { ...request, confirm: true, include_active: active > 0 });
+        finished = true; d.close();
+        const extra = (r.skipped_active ? `, ${r.skipped_active} active skipped` : "") + (r.not_found ? `, ${r.not_found} already gone` : "");
+        toast(`Deleted ${fmtNum(r.deleted)} key${r.deleted === 1 ? "" : "s"}${extra}`);
+        resolve(true);
+      } catch (e) { toast(e.message, true); go.disabled = active > 0 && typed.value.trim() !== "DELETE"; cancel.disabled = false; }
+    };
+  });
+}
+/** Ask the server how many keys a filter would delete (no changes made), then confirm. */
+async function deleteByFilter(filter, label, after) {
+  const r = await api("POST", "/licenses/bulk-delete", { filter, dry_run: true });
+  if (!r.would_delete) { toast(`No ${label} to delete`); return; }
+  if (await deleteDialog({ byStatus: r.by_status, request: { filter } })) await after();
+}
 async function viewLicenses() {
   const searchBox = h("input", { class: "input", type: "search", placeholder: "Search customer, e-mail, note, id, key ending...", value: licState.q, "aria-label": "Search licenses", style: { maxWidth: "340px" } });
   const status = h("select", { class: "input", "aria-label": "Filter by status", style: { width: "auto" } }, ["", "unused", "active", "expired", "revoked"].map((v) => h("option", { value: v, selected: v === licState.status }, v ? "Status: " + v : "All statuses")));
@@ -201,10 +238,10 @@ async function viewLicenses() {
     bar.hidden = false;
     const allOnPage = d.licenses.length > 0 && d.licenses.every((l) => sel.has(l.id));
     const cap = Math.min(d.total, 500);
-    bar.append(h("strong", null, `${fmtNum(sel.size)} selected`),
+    bar.append(...[h("strong", null, `${fmtNum(sel.size)} selected`),
       allOnPage && d.total > d.licenses.length && sel.size < cap ? h("button", { class: "btn sm ghost", onclick: guard(selectFiltered) }, `Select all ${fmtNum(cap)} filtered${d.total > 500 ? " (max 500)" : ""}`) : null,
       h("button", { class: "btn sm ghost", onclick: () => { sel.clear(); render(); } }, "Clear"),
-      h("button", { class: "btn sm danger", onclick: guard(bulkDelete) }, `Delete selected (${sel.size})`));
+      h("button", { class: "btn sm danger", onclick: guard(bulkDelete) }, `Delete selected (${sel.size})`)].filter(Boolean));
   }
   async function selectFiltered() {
     for (let off = 0; off < Math.min(d.total, 500); off += 200) {
@@ -233,9 +270,9 @@ async function viewLicenses() {
     render();
   }
   const rl = guard(reload);
-  let t; searchBox.addEventListener("input", () => { clearTimeout(t); t = setTimeout(() => { licState.q = searchBox.value.trim(); licState.offset = 0; rl(); }, 250); });
-  status.addEventListener("change", () => { licState.status = status.value; licState.offset = 0; rl(); });
-  plan.addEventListener("change", () => { licState.plan = plan.value; licState.offset = 0; rl(); });
+  let t; searchBox.addEventListener("input", () => { clearTimeout(t); t = setTimeout(() => { licState.q = searchBox.value.trim(); licState.offset = 0; sel.clear(); rl(); }, 250); });
+  status.addEventListener("change", () => { licState.status = status.value; licState.offset = 0; sel.clear(); rl(); });
+  plan.addEventListener("change", () => { licState.plan = plan.value; licState.offset = 0; sel.clear(); rl(); });
   sel.clear();
   await reload();
 }
@@ -252,7 +289,7 @@ function licenseTable(rows, reload, rerender) {
     { label: "Term", render: (l) => l.status === "unused" && !l.activated_at ? (l.redeem_by ? "redeem by " + fmtDate(l.redeem_by) : "not started") + (l.plan === "custom" ? " (" + termLabel(l.term_seconds) + ")" : "") : l.expires_at ? fmtDate(l.expires_at) + (l.plan === "custom" && l.status === "active" ? " (" + inDays(l.expires_at) + ")" : "") : "never expires" },
     { label: "Transfers", render: (l) => h("span", { title: "used / remaining" }, fmtNum(l.transfers_used) + " used / " + fmtNum(l.transfers_remaining) + " left") },
     { label: "Emailed", render: (l) => l.emailed_at ? h("span", { class: "badge plain active", title: l.emailed_to || "" }, "sent") : h("span", { class: "muted" }, "-") },
-    { label: "", cls: "right", render: (l) => h("div", { class: "row", style: { justifyContent: "flex-end", flexWrap: "nowrap" } }, ...rowActions(l, reload)) },
+    { label: "", cls: "right stickyr", render: (l) => h("div", { class: "row", style: { justifyContent: "flex-end", flexWrap: "nowrap" } }, ...rowActions(l, reload)) },
   ], rows, { empty: "No licenses match. Generate some keys to get started.", onRow: (l) => (location.hash = "#/licenses/" + l.id) });
 }
 
@@ -467,9 +504,21 @@ async function viewDevices() {
     devState.active = v; seg.querySelectorAll("button").forEach((b) => b.classList.remove("on")); e.currentTarget.classList.add("on"); rl();
   } }, l)));
   main.append(pageHead("Devices", "Computers bound to a license and when they last checked in.", seg));
+  const showInactive = h("input", { type: "checkbox", checked: store.get("lg_dev_inactive") === "1", "aria-label": "Show revoked and expired" });
+  showInactive.addEventListener("change", () => { store.set("lg_dev_inactive", showInactive.checked ? "1" : "0"); rl(); });
+  main.append(h("div", { class: "row small", style: { marginBottom: "14px" } },
+    h("label", { class: "row", style: { gap: "6px" } }, showInactive, "Show revoked/expired"),
+    h("span", { class: "muted" }, "Clean up:"),
+    h("button", { class: "btn sm danger", onclick: guard(async () => {
+      const r = await api("POST", "/devices/remove-inactive", { dry_run: true });
+      if (!r.would_remove) { toast("No revoked or expired device records to remove"); return; }
+      if (await confirmDialog("Remove device records?", `${fmtNum(r.would_remove)} device record${r.would_remove === 1 ? "" : "s"} of revoked or expired licenses will be removed with their usage history. The licenses themselves and all active devices are untouched.`, `Remove ${fmtNum(r.would_remove)}`, true)) {
+        const d = await api("POST", "/devices/remove-inactive", { confirm: true }); toast(`Removed ${fmtNum(d.removed)} device record${d.removed === 1 ? "" : "s"}`); await reload();
+      }
+    }) }, "Remove all revoked devices")));
   const holder = h("div", null, loading()); main.append(holder);
   const reload = async () => {
-    const d = await api("GET", `/devices?active=${devState.active}&limit=100`);
+    const d = await api("GET", `/devices?active=${devState.active}&limit=100${showInactive.checked ? "&include_inactive=1" : ""}`);
     clear(holder).append(table([
       { label: "License", render: (x) => h("div", null, x.customer_name || h("span", { class: "mono" }, "…" + x.key_hint), h("div", { class: "muted small" }, PLAN_LABEL[x.plan] + " - " + x.status)) },
       { label: "Last seen", render: (x) => h("span", { title: fmtDateTime(x.last_seen) }, ago(x.last_seen)) }, { label: "Version", render: (x) => x.app_version || "-" },
@@ -477,7 +526,10 @@ async function viewDevices() {
       { label: "Leads", cls: "num right", render: (x) => x.usage ? fmtNum(x.usage.leads_total) : h("span", { class: "muted" }, "n/a") },
       { label: "Projects", cls: "num right", render: (x) => x.usage ? fmtNum(x.usage.projects_count) : h("span", { class: "muted" }, "n/a") },
       { label: "Active days (30)", cls: "num right", render: (x) => x.usage ? fmtNum(x.usage.active_days_30) : h("span", { class: "muted" }, "n/a") },
-      { label: "First seen", render: (x) => fmtDate(x.first_seen) }],
+      { label: "First seen", render: (x) => fmtDate(x.first_seen) },
+      { label: "", cls: "right", render: (x) => (x.status === "revoked" || x.status === "expired") ? h("button", { class: "btn sm danger", onclick: guard(async () => {
+        if (await confirmDialog("Remove device record?", "Removes this computer's record and its usage history. The license itself is not deleted.", "Remove", true)) { await api("DELETE", `/devices/${x.id}?confirm=true`); toast("Device record removed"); await reload(); }
+      }) }, "Remove record") : null }],
     d.devices, { empty: "No devices in this window.", onRow: (x) => (location.hash = "#/licenses/" + x.license_id) }), h("div", { class: "pager" }, h("span", null, fmtNum(d.total) + " device" + (d.total === 1 ? "" : "s"))));
   };
   const rl = guard(reload);
