@@ -93,8 +93,21 @@ $hook | Set-Content -Encoding UTF8 (Join-Path $work "rthook_channel.py")
   --runtime-hook (Join-Path $work "rthook_channel.py") `
   --add-data "$root\leadgen\resources;leadgen\resources" `
   --collect-submodules leadgen --exclude-module pytest --exclude-module tests `
+  --collect-submodules selenium --collect-submodules keyring --collect-submodules google_auth_oauthlib `
+  --collect-submodules googleapiclient --collect-data googleapiclient --collect-submodules google.oauth2 `
+  --collect-submodules google.auth --collect-submodules segno --collect-submodules bs4 `
+  --hidden-import keyring.backends.Windows --hidden-import selenium.webdriver.chrome.webdriver `
+  --hidden-import selenium.webdriver.chrome.service --hidden-import selenium.webdriver.chrome.options `
   (Join-Path $root "build\entry.py")
 if ($LASTEXITCODE) { throw "PyInstaller failed" }
+
+# --- fail the build if modules the app imports dynamically are missing from the bundle
+$toc = Join-Path $work "pyi\$exeBase\PYZ-00.toc"
+$required = @("selenium.webdriver.chrome.webdriver","selenium.webdriver.chrome.service","selenium.webdriver.chrome.options",
+              "keyring.backends.Windows","bs4","openpyxl","cryptography","googleapiclient.discovery","google_auth_oauthlib.flow","segno")
+$tocText = Get-Content $toc -Raw
+$missing = $required | Where-Object { $tocText -notmatch [regex]::Escape("'" + $_ + "'") }
+if ($missing) { throw "Bundle is missing modules: $($missing -join ', ')" }
 $out = Join-Path $dist "LeadGen"
 Move-Item (Join-Path $dist $exeBase) $out
 
