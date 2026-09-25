@@ -255,3 +255,10 @@ def test_lead_data_export_includes_messages_and_contact_history(tmp_path):
     d = json.loads(p.read_text(encoding="utf-8"))
     assert d["messages_queued_or_sent"] and "Hello A" in d["messages_queued_or_sent"][0]["body"]
     assert "contact_history" in d
+
+
+def test_guarded_connection_path_actually_fetches_when_the_address_is_allowed(local_server, monkeypatch):
+    """Positive control: the pinned-connection machinery works (only the public-address policy is relaxed here)."""
+    monkeypatch.setattr(netguard, "is_public_ip", lambda ip: True)
+    page = netguard.safe_get(netguard.make_session(), f"http://127.0.0.1:{local_server}/", timeout=5)
+    assert page.status_code == 200 and "secret internal page" in page.text and _H.hits == 1
