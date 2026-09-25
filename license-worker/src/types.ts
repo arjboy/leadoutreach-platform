@@ -8,6 +8,13 @@ export interface Env {
   ENGINE_KEY: string; // base64 of 32 bytes
   ADMIN_TOKEN: string; // ignored once a dashboard-rotated credential exists in admin_credentials
   RESEND_API_KEY?: string;
+  // store integrations: each endpoint answers 404 until its secret exists
+  WEBHOOK_SECRET?: string;
+  SHOPIFY_WEBHOOK_SECRET?: string;
+  WOOCOMMERCE_WEBHOOK_SECRET?: string;
+  STRIPE_WEBHOOK_SECRET?: string;
+  RAZORPAY_WEBHOOK_SECRET?: string;
+  AUTO_REVOKE_ON_REFUND?: string;
   // vars
   PUBLISHER_NAME?: string;
   PRODUCT_NAME?: string;
@@ -55,6 +62,8 @@ export interface LicenseRow {
   transfers_remaining: number;
   transfers_used: number;
   term_seconds: number | null; // plan "custom" only
+  entitlements_json: string | null;
+  plan_id: string | null;
 }
 
 export interface Machine {

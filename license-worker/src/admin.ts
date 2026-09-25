@@ -1,3 +1,5 @@
+import { routeExt, bulkEntitlements, patchEntitlements, parsePatch, loadPlan } from "./admin_ext";
+import { applyPatch, parseStored } from "./entitlements";
 import { deliverKey, providerConfigured, renderKeyEmail } from "./email";
 import { broadcastAll, closeLicenseSocket, liveStats } from "./live";
 import { MAX_SEND, fallbackPack, selectRecipients, sendNotice } from "./notice_email";
@@ -12,7 +14,7 @@ const PLANS = ["week", "year", "lifetime", "custom"];
 const UNIT_SECONDS: Record<string, number> = { hours: 3600, days: 86400, months: 30 * 86400 };
 
 /** Custom term from `term_seconds`, or `term_value` + `term_unit` (hours|days|months; a month is 30 days). */
-function parseTerm(b: Record<string, any>): number {
+export function parseTerm(b: Record<string, any>): number {
   let secs: number;
   if (b.term_seconds !== undefined && b.term_seconds !== null) {
     secs = b.term_seconds;
@@ -31,7 +33,7 @@ function parseTerm(b: Record<string, any>): number {
 }
 const EMAIL_RE = /^[^\s@<>"]{1,64}@[^\s@<>"]{1,190}\.[^\s@<>"]{2,24}$/;
 
-class HttpError extends Error {
+export class HttpError extends Error {
   constructor(
     public status: number,
     public code: string,
@@ -41,13 +43,13 @@ class HttpError extends Error {
     super(message ?? code);
   }
 }
-const bad = (msg: string) => new HttpError(400, "bad_request", msg);
+export const bad = (msg: string) => new HttpError(400, "bad_request", msg);
 const num = (v: string | undefined, d: number) => {
   const n = parseInt(v ?? "", 10);
   return Number.isFinite(n) && n > 0 ? n : d;
 };
 
-interface AC {
+export interface AC {
   env: Env;
   req: Request;
   url: URL;
@@ -57,7 +59,7 @@ interface AC {
 
 // -------------------------------------------------------------------- helpers
 
-async function body(req: Request): Promise<Record<string, any>> {
+export async function body(req: Request): Promise<Record<string, any>> {
   const text = await readTextCapped(req, 64 * 1024);
   if (text === null) throw bad("Body too large");
   if (!text.trim()) return {};
@@ -70,7 +72,7 @@ async function body(req: Request): Promise<Record<string, any>> {
   }
 }
 
-async function audit(c: AC, action: string, target: string | null, detail: unknown = null) {
+export async function audit(c: AC, action: string, target: string | null, detail: unknown = null) {
   await c.env.DB.prepare(
     "INSERT INTO admin_audit (ts, actor, action, target, detail_json, ip_hash) VALUES (?1,'admin',?2,?3,?4,?5)",
   )
@@ -78,7 +80,7 @@ async function audit(c: AC, action: string, target: string | null, detail: unkno
     .run();
 }
 
-function optStr(v: any, max: number, field: string): string | null {
+export function optStr(v: any, max: number, field: string): string | null {
   if (v === undefined || v === null || v === "") return null;
   if (typeof v !== "string" || v.length > max) throw bad(`${field} must be a string up to ${max} characters`);
   return v.trim() || null;
@@ -110,15 +112,16 @@ function publicLicense(l: LicenseRow) {
   try {
     usage = l.usage_json ? JSON.parse(l.usage_json) : null;
   } catch {}
-  const { key_hash, machine_hash, machine_parts_json, usage_json, ...rest } = l;
+  const { key_hash, machine_hash, machine_parts_json, usage_json, entitlements_json, ...rest } = l;
   return {
     ...rest,
+    entitlements: parseStored(entitlements_json),
     machine_short: machine_hash ? machine_hash.slice(0, 10) : null,
     usage,
   };
 }
 
-async function getLicense(env: Env, id: string): Promise<LicenseRow> {
+export async function getLicense(env: Env, id: string): Promise<LicenseRow> {
   if (!/^lic_[0-9a-f]{12}$/.test(id)) throw new HttpError(404, "not_found", "License not found");
   await materializeExpiry(env, nowSec());
   const l = await env.DB.prepare("SELECT * FROM licenses WHERE id = ?1").bind(id).first<LicenseRow>();
@@ -132,15 +135,28 @@ const like = (s: string) => "%" + s.replace(/[\\%_]/g, (m) => "\\" + m) + "%";
 
 async function generate(c: AC) {
   const b = await body(c.req);
-  const plan = b.plan;
-  if (!PLANS.includes(plan)) throw bad("plan must be week, year, lifetime or custom");
-  const termSecs = plan === "custom" ? parseTerm(b) : null;
+  let plan = b.plan;
+  let termSecs: number | null;
+  let planRow: { id: string; term_seconds: number | null; entitlements_json: string } | null = null;
+  if (b.plan_id !== undefined && b.plan_id !== null && b.plan_id !== "") {
+    planRow = await loadPlan(c, String(b.plan_id));
+    if (!(planRow as any).active) throw bad("That plan is archived");
+    const overridden = b.lifetime === true || b.term_seconds !== undefined || b.term_value !== undefined;
+    termSecs = overridden ? (b.lifetime === true || b.term_seconds === null ? null : parseTerm(b)) : planRow.term_seconds;
+    plan = termSecs === null ? "lifetime" : "custom";
+  } else {
+    if (!PLANS.includes(plan)) throw bad("plan must be week, year, lifetime or custom (or send plan_id)");
+    termSecs = plan === "custom" ? parseTerm(b) : null;
+  }
+  const entJson = JSON.stringify(
+    applyPatch(parseStored(planRow ? planRow.entitlements_json : null), b.entitlements === undefined || b.entitlements === null ? {} : parsePatch(b.entitlements)),
+  );
   const recipients: (string | null)[] = [];
   if (Array.isArray(b.emails) && b.emails.length) {
     if (b.emails.length > 200) throw bad("At most 200 recipients per request");
     for (const e of b.emails) recipients.push(optEmail(e, "emails[]"));
   }
-  const count = recipients.length ? recipients.length : Number(b.count ?? 1);
+  const count = recipients.length ? recipients.length : Number(b.count ?? b.quantity ?? 1);
   if (!Number.isInteger(count) || count < 1 || count > 500) throw bad("count must be 1-500");
   const redeemBy = optEpoch(b.redeem_by, "redeem_by");
   if (redeemBy !== null && redeemBy <= c.now) throw bad("redeem_by must be in the future");
@@ -164,12 +180,12 @@ async function generate(c: AC) {
   }
   const ins = rows.map((r) =>
     c.env.DB.prepare(
-      `INSERT INTO licenses (id, key_hash, key_hint, plan, status, redeem_by, created_at, customer_name, customer_email, notes, batch_id, transfers_remaining, term_seconds)
-       VALUES (?1,?2,?3,?4,'unused',?5,?6,?7,?8,?9,?10,?11,?12)`,
-    ).bind(r.id, r.hash, r.key.slice(-4), plan, redeemBy, c.now, customerName, r.to, note, batchId, transfers, termSecs),
+      `INSERT INTO licenses (id, key_hash, key_hint, plan, status, redeem_by, created_at, customer_name, customer_email, notes, batch_id, transfers_remaining, term_seconds, entitlements_json, plan_id)
+       VALUES (?1,?2,?3,?4,'unused',?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)`,
+    ).bind(r.id, r.hash, r.key.slice(-4), plan, redeemBy, c.now, customerName, r.to, note, batchId, transfers, termSecs, entJson, planRow ? planRow.id : null),
   );
   for (let i = 0; i < ins.length; i += 50) await c.env.DB.batch(ins.slice(i, i + 50));
-  await audit(c, "generate_keys", batchId, { count, plan, term_seconds: termSecs, redeem_by: redeemBy, transfers, emailed: wantEmail });
+  await audit(c, "generate_keys", batchId, { count, plan, plan_id: planRow ? planRow.id : null, term_seconds: termSecs, redeem_by: redeemBy, transfers, emailed: wantEmail });
 
   const keys = [];
   for (const r of rows) {
@@ -178,6 +194,7 @@ async function generate(c: AC) {
       key: r.key,
       plan,
       ...(termSecs !== null ? { term_seconds: termSecs } : {}),
+      plan_id: planRow ? planRow.id : null,
       redeem_by: redeemBy,
       transfers,
       customer_email: r.to,
@@ -193,6 +210,11 @@ async function generate(c: AC) {
     keys.push(item);
   }
   return json({ batch_id: batchId, count, keys, email_mode: providerConfigured(c.env) ? "resend" : "template" }, 201);
+}
+
+async function planNames(env: Env): Promise<Map<string, string>> {
+  const r = await env.DB.prepare("SELECT id, name FROM plans").all<{ id: string; name: string }>();
+  return new Map((r.results ?? []).map((p) => [p.id, p.name]));
 }
 
 async function listLicenses(c: AC) {
@@ -237,9 +259,10 @@ async function listLicenses(c: AC) {
     c.env.DB.prepare(`SELECT * FROM licenses ${w} ORDER BY ${order}, id LIMIT ${limit} OFFSET ${offset}`).bind(...args),
     c.env.DB.prepare(`SELECT COUNT(*) AS n FROM licenses ${w}`).bind(...args),
   ]);
+  const names = await planNames(c.env);
   return json({
     total: (cnt.results as any[])[0].n,
-    licenses: (rows.results as unknown as LicenseRow[]).map(publicLicense),
+    licenses: (rows.results as unknown as LicenseRow[]).map((l) => ({ ...publicLicense(l), plan_name: l.plan_id ? names.get(l.plan_id) ?? null : null })),
   });
 }
 
@@ -262,8 +285,9 @@ async function licenseDetail(c: AC, id: string) {
     c.env.DB.prepare("SELECT ts, to_email, mode, status, error FROM email_log WHERE license_id = ?1 ORDER BY id DESC LIMIT 10").bind(id),
   ]);
   const devs = devices.results as any[];
+  const pn = lic.plan_id ? (await planNames(c.env)).get(lic.plan_id) ?? null : null;
   return json({
-    license: publicLicense(lic),
+    license: { ...publicLicense(lic), plan_name: pn },
     device: devs.find((d) => d.released_at === null) ?? null,
     devices: devs,
     usage_daily: daily.results,
@@ -469,7 +493,11 @@ async function setTransfers(c: AC, id: string) {
 async function extend(c: AC, id: string) {
   const l = await getLicense(c.env, id);
   const b = await body(c.req);
-  const days = Number(b.days);
+  return json(await extendCore(c, l, Number(b.days)));
+}
+
+export async function extendCore(c: AC, l: LicenseRow, days: number): Promise<Record<string, unknown>> {
+  const id = l.id;
   if (!Number.isInteger(days) || days < 1 || days > 3650) throw bad("days must be 1-3650");
   if (l.status === "revoked") throw new HttpError(409, "conflict", "Unrevoke the license first");
   if (l.plan === "lifetime") throw new HttpError(409, "conflict", "A lifetime license never expires");
@@ -480,13 +508,13 @@ async function extend(c: AC, id: string) {
     const rb = Math.max(l.redeem_by, c.now) + add;
     await c.env.DB.prepare("UPDATE licenses SET redeem_by = ?2, status = 'unused' WHERE id = ?1").bind(id, rb).run();
     await audit(c, "extend", id, { days, redeem_by: rb });
-    return json({ ok: true, redeem_by: rb, status: "unused" });
+    return { ok: true, redeem_by: rb, status: "unused" };
   }
   const exp = Math.max(l.expires_at ?? c.now, c.now) + add;
   const status = l.machine_hash ? "active" : "unused";
   await c.env.DB.prepare("UPDATE licenses SET expires_at = ?2, status = ?3 WHERE id = ?1").bind(id, exp, status).run();
   await audit(c, "extend", id, { days, expires_at: exp });
-  return json({ ok: true, expires_at: exp, status });
+  return { ok: true, expires_at: exp, status };
 }
 
 async function emailKey(c: AC, id: string) {
@@ -629,12 +657,13 @@ async function releases(c: AC) {
     const minSup = optVersion(b.min_supported, "min_supported");
     const url = optUrl(b.download_url, "download_url");
     const notes = optStr(b.notes, 4000, "notes");
+    const enforceAfter = optEpoch(b.enforce_after, "enforce_after");
     await c.env.DB.prepare(
-      "INSERT INTO releases (latest_version, min_supported, download_url, notes, mandatory, created_at) VALUES (?1,?2,?3,?4,?5,?6)",
+      "INSERT INTO releases (latest_version, min_supported, download_url, notes, mandatory, created_at, enforce_after) VALUES (?1,?2,?3,?4,?5,?6,?7)",
     )
-      .bind(latest, minSup, url, notes, b.mandatory === true ? 1 : 0, c.now)
+      .bind(latest, minSup, url, notes, b.mandatory === true ? 1 : 0, c.now, enforceAfter)
       .run();
-    await audit(c, "release_update", latest, { min_supported: minSup, mandatory: b.mandatory === true });
+    await audit(c, "release_update", latest, { min_supported: minSup, mandatory: b.mandatory === true, enforce_after: enforceAfter });
     await broadcastAll(c.env, { type: "refresh" });
     return json({ ok: true }, 201);
   }
@@ -700,6 +729,7 @@ async function route(c: AC, path: string): Promise<Response> {
       publisher: c.env.PUBLISHER_NAME || "Arth",
       product: c.env.PRODUCT_NAME || "LeadGen",
       offline_grace_days: num(c.env.OFFLINE_GRACE_DAYS, 7),
+      auto_revoke_on_refund: (c.env.AUTO_REVOKE_ON_REFUND ?? "true").toLowerCase() !== "false" && c.env.AUTO_REVOKE_ON_REFUND !== "0",
       server_time: c.now,
     });
   }
@@ -730,6 +760,8 @@ async function route(c: AC, path: string): Promise<Response> {
       if (m === "GET") return listLicenses(c);
     }
     if (seg.length === 2 && seg[1] === "generate" && m === "POST") return generate(c);
+    if (seg.length === 2 && seg[1] === "bulk-entitlements" && m === "POST") return bulkEntitlements(c);
+    if (seg.length === 3 && seg[2] === "entitlements" && m === "PATCH") return patchEntitlements(c, seg[1]);
     if (seg.length === 2 && seg[1] === "bulk-delete" && m === "POST") return deleteLicenses(c, await body(c.req), null);
     if (seg.length === 2 && m === "DELETE") {
       if (!LIC_ID_RE.test(seg[1])) throw new HttpError(404, "not_found", "License not found");
@@ -766,6 +798,10 @@ async function route(c: AC, path: string): Promise<Response> {
   if (s0 === "admin-token" && seg[1] === "rotate" && seg.length === 2) {
     if (m !== "POST") throw new HttpError(405, "method_not_allowed");
     return await rotateAdminToken(c);
+  }
+  {
+    const r = await routeExt(c, seg);
+    if (r) return r;
   }
   if (s0 === "email-template" && m === "POST") {
     // Render-only helper for the dashboard's "generated keys" dialog (no key is stored or logged).

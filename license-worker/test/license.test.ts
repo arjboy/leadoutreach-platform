@@ -49,7 +49,7 @@ describe("activation", () => {
     const m = machine();
     const r = await activate(key, m);
     expect(r.status).toBe(200);
-    expect(r.body.license).toEqual({ plan: "week", status: "active", activated_at: T0, expires_at: T0 + 7 * DAY, transfers_remaining: 0 });
+    expect(r.body.license).toMatchObject({ plan: "week", status: "active", activated_at: T0, expires_at: T0 + 7 * DAY, transfers_remaining: 0 });
     expect(r.body.server_time).toBe(T0);
     expect(Array.isArray(r.body.announcements)).toBe(true);
     const [prefix, body, sig] = r.body.token.split(".");

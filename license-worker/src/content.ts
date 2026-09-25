@@ -20,6 +20,7 @@ export interface ReleaseOut {
   download_url: string | null;
   notes: string | null;
   mandatory: boolean;
+  enforce_after: number | null;
 }
 
 export function announcementApplies(
@@ -49,7 +50,7 @@ export async function loadContent(
        ORDER BY created_at DESC LIMIT 25`,
     ).bind(now),
     env.DB.prepare(
-      "SELECT latest_version, min_supported, download_url, notes, mandatory FROM releases ORDER BY id DESC LIMIT 1",
+      "SELECT latest_version, min_supported, download_url, notes, mandatory, enforce_after FROM releases ORDER BY id DESC LIMIT 1",
     ),
   ]);
   const announcements = (ann.results as unknown as AnnouncementOut[]).filter((a) =>
@@ -65,6 +66,7 @@ export async function loadContent(
       download_url: r.download_url ?? null,
       notes: r.notes ?? null,
       mandatory: !!r.mandatory || forced,
+      enforce_after: r.enforce_after ?? null,
     };
   }
   return { announcements, release };

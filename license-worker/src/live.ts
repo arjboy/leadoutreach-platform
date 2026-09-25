@@ -148,6 +148,16 @@ export class LiveHub extends DurableObject<Env> {
     }
     return n;
   }
+  async refreshLicense(licenseId: string): Promise<number> {
+    let n = 0;
+    for (const ws of this.ctx.getWebSockets("lic:" + licenseId)) {
+      try {
+        ws.send(JSON.stringify({ type: "refresh" }));
+        n++;
+      } catch {}
+    }
+    return n;
+  }
   async count(): Promise<number> {
     return this.ctx.getWebSockets().length;
   }
@@ -209,6 +219,17 @@ export async function closeLicenseSocket(env: Env, licenseId: string, reason: st
     await hub(env, shardFor(licenseId, shardCount(env))).closeLicense(licenseId, 4003, reason);
   } catch (e) {
     log("warn", "live close failed", { err: String((e as Error)?.message ?? e) });
+  }
+}
+
+/** Ask one licence's live socket to re-validate now (entitlement edits). Best effort, does not close the socket. */
+export async function refreshLicenseSocket(env: Env, licenseId: string): Promise<number> {
+  if (!env.LIVE_HUB) return 0;
+  try {
+    return await hub(env, shardFor(licenseId, shardCount(env))).refreshLicense(licenseId);
+  } catch (e) {
+    log("warn", "live refresh failed", { err: String((e as Error)?.message ?? e) });
+    return 0;
   }
 }
 

@@ -337,7 +337,7 @@ describe("announcements and releases", () => {
     const r = await admin("PUT", "/releases", { latest_version: "1.3.0", min_supported: "1.1.0", download_url: "https://example.com/dl", notes: "Fixes", mandatory: false });
     expect(r.status).toBe(201);
     const old = await validate(a.body.token, machine(), { app_version: "1.0.0" });
-    expect(old.body.release).toEqual({ latest_version: "1.3.0", min_supported: "1.1.0", download_url: "https://example.com/dl", notes: "Fixes", mandatory: true });
+    expect(old.body.release).toEqual({ latest_version: "1.3.0", min_supported: "1.1.0", download_url: "https://example.com/dl", notes: "Fixes", mandatory: true, enforce_after: null });
     const ok = await validate(a.body.token, machine(), { app_version: "1.2.0" });
     expect(ok.body.release.mandatory).toBe(false);
     await admin("PUT", "/releases", { latest_version: "1.4.0", mandatory: true });

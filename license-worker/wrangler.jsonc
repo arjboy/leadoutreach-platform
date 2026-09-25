@@ -28,6 +28,7 @@
     "DOWNLOAD_URL": "",
     "FROM_EMAIL": "",
     "OFFLINE_GRACE_DAYS": "7",
+    "AUTO_REVOKE_ON_REFUND": "true",
     "RATE_IP_PER_MIN": "30",
     "RATE_KEY_PER_MIN": "10",
     "FAIL_LOCK_PER_HOUR": "20",

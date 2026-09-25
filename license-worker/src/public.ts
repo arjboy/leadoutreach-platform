@@ -1,11 +1,12 @@
 import { loadContent } from "./content";
 import { getCheckInterval } from "./settings";
+import { parseStored } from "./entitlements";
 import { hashKey, normalizeKey, shortHash } from "./keys";
 import { machinesMatch } from "./match";
 import { hit, peek } from "./ratelimit";
 import { signToken, verifyToken } from "./tokens";
 import type { Env, LicenseRow, Machine } from "./types";
-import { VERSION_RE, termSeconds, dayString, json, log, nowSec, readTextCapped } from "./util";
+import { VERSION_RE, cmpVersion, termSeconds, dayString, json, log, nowSec, readTextCapped } from "./util";
 
 const MAX_BODY = 16 * 1024;
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -22,6 +23,7 @@ const ERRORS: Record<string, { status: number; message: string }> = {
   expired: { status: 403, message: "This license has expired." },
   no_transfers_left: { status: 403, message: "This license has no transfers left. Contact support to move it to another computer." },
   machine_mismatch: { status: 403, message: "This license is not active on this computer." },
+  update_required: { status: 426, message: "Please update the app to activate a license." },
   rate_limited: { status: 429, message: "Too many requests. Please try again later." },
   server_error: { status: 500, message: "Unexpected server error." },
 };
@@ -201,11 +203,16 @@ async function buildSuccess(
   appVersion: string | null,
 ): Promise<Response> {
   const { env, now } = c;
-  const grace = num(env.OFFLINE_GRACE_DAYS, 7);
+  const ent = parseStored(lic.entitlements_json);
+  const grace = ent.policy.offline_grace_days ?? num(env.OFFLINE_GRACE_DAYS, 7);
+  const planRow = lic.plan_id ? await env.DB.prepare("SELECT name FROM plans WHERE id = ?1").bind(lic.plan_id).first<{ name: string }>() : null;
+  const planName = planRow?.name ?? null;
   const token = await signToken(env.SIGNING_PRIVATE_KEY, {
     v: 1,
     license_id: lic.id,
     plan: lic.plan,
+    plan_name: planName,
+    ent,
     machine_hash: lic.machine_hash,
     parts,
     issued_at: now,
@@ -222,6 +229,8 @@ async function buildSuccess(
     token,
     license: {
       plan: lic.plan,
+      plan_name: planName,
+      entitlements: ent,
       status: "active",
       activated_at: lic.activated_at,
       expires_at: lic.expires_at,
@@ -384,6 +393,12 @@ async function handleActivate(req: Request, env: Env): Promise<Response> {
   let updateMachine = false;
 
   if (lic.status === "unused") {
+    // NEW activations from an app older than the minimum are refused (validate never is: the app must still learn about the update)
+    if (appVersion) {
+      const minSup = await env.DB.prepare("SELECT min_supported FROM releases ORDER BY id DESC LIMIT 1").first<{ min_supported: string | null }>();
+      const entMin = parseStored(lic.entitlements_json).policy.min_app_version;
+      if ((minSup?.min_supported && cmpVersion(appVersion, minSup.min_supported) < 0) || (entMin && cmpVersion(appVersion, entMin) < 0)) await fail("update_required");
+    }
     const term = termSeconds(lic);
     const expiresAt = term === null || term === undefined ? null : c.now + term;
     const res = await env.DB.prepare(

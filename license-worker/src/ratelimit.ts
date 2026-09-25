@@ -37,6 +37,7 @@ export async function cleanup(env: Env): Promise<void> {
   const now = nowSec();
   await env.DB.batch([
     env.DB.prepare("DELETE FROM rate_limits WHERE expires_at < ?1").bind(now),
+    env.DB.prepare("UPDATE orders SET pending_json = NULL WHERE pending_json IS NOT NULL AND created_at < ?1").bind(now - 30 * 86400),
     env.DB.prepare("DELETE FROM usage_reports WHERE ts < ?1").bind(now - 90 * 86400),
     env.DB.prepare("DELETE FROM usage_daily WHERE day < date(?1, 'unixepoch')").bind(now - 400 * 86400),
     env.DB.prepare("DELETE FROM activation_log WHERE ts < ?1").bind(now - 400 * 86400),

@@ -1,4 +1,5 @@
 import { handleAdmin } from "./admin";
+import { handleIntegration } from "./integrations";
 import { handleLive } from "./live";
 import { handlePublic } from "./public";
 import { cleanup } from "./ratelimit";
@@ -45,6 +46,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     const p = url.pathname;
 
     if (p === "/v1/live") return handleLive(req, env);
+    if (p.startsWith("/v1/integrations/")) return handleIntegration(req, env, p);
     if (p.startsWith("/v1/")) {
       if (Math.random() < 0.01) ctx.waitUntil(cleanup(env).catch(() => {}));
       const res = await handlePublic(req, env, p);

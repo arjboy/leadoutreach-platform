@@ -40,9 +40,10 @@ export const admin = (method: string, path: string, data?: unknown, extra: any =
 export async function resetDb() {
   const tables = [
     "usage_reports", "usage_daily", "activation_log", "devices", "email_log", "admin_audit",
-    "announcements", "releases", "rate_limits", "licenses",
+    "announcements", "releases", "rate_limits", "licenses", "orders", "skus",
   ];
   await E.DB.batch(tables.map((t) => E.DB.prepare(`DELETE FROM ${t}`)));
+  await E.DB.prepare("DELETE FROM plans WHERE id NOT IN ('plan_trial','plan_starter','plan_pro','plan_unlimited')").run();
 }
 
 export async function makeKey(plan = "week", extra: Record<string, unknown> = {}) {
