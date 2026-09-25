@@ -203,7 +203,9 @@ describe("validate (heartbeat)", () => {
     const { key } = await makeKey("year");
     const a = await activate(key);
     const [p, body, sig] = a.body.token.split(".");
-    for (const t of ["", "garbage", `${p}.${body}`, `${p}.${body}.${sig.slice(0, -2)}AA`, `XXX.${body}.${sig}`, 12345]) {
+    // (a fully-significant leading char is flipped: the last base64url chars of an Ed25519 signature carry padding bits,
+    // so overwriting them can leave the signature byte-identical - that made this test fail about 1 run in 30)
+    for (const t of ["", "garbage", `${p}.${body}`, `${p}.${body}.${(sig[0] === "A" ? "B" : "A") + sig.slice(1)}`, `XXX.${body}.${sig}`, 12345]) {
       const r = await validate(t as any);
       expect(r.status, String(t)).toBe(400);
       expect(r.body.error.code).toBe("bad_token");
