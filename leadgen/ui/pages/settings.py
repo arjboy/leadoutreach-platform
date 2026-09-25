@@ -117,6 +117,11 @@ class GeneralSection(Section):
         from ..widgets.usage_toggle import UsageSharingToggle
         self.usage = UsageSharingToggle(ctx)
         card.add(_field("Privacy", "On by default. Your leads and messages never leave this computer.", self.usage))
+        from ..widgets.live_toggle import LiveAnnouncementsToggle
+        self.live = LiveAnnouncementsToggle(ctx)
+        card.add(divider())
+        card.add(_field("Announcements", "On by default. Only your license takes part; no lead or message data.",
+                        self.live))
         self.lay.addWidget(card)
         self.finish()
         self._t = QTimer(self)

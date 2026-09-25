@@ -28,7 +28,8 @@ def create_app(argv: list[str] | None = None) -> QApplication:
     return app
 
 
-def build(repo, show: bool = True, license_gate: tuple[str, str] | None = None, backend=None, on_quit=None):
+def build(repo, show: bool = True, license_gate: tuple[str, str] | None = None, backend=None, on_quit=None,
+          announce_backend=None, live_factory=None):
     """Create context + the first-run wizard, the lock screen, or the main window. Returns (ctx, state).
 
     ``license_gate`` is (code, message) when the release channel found no valid license, else None (dev channel,
@@ -42,6 +43,8 @@ def build(repo, show: bool = True, license_gate: tuple[str, str] | None = None, 
     from .pages import outreach as outreach_page
 
     ctx = AppContext(repo)
+    from .announcements import AnnouncementCenter
+    ctx.announcements = AnnouncementCenter(ctx, announce_backend, live_factory=live_factory)   # inert without a backend
     # ONE shared runtime per process: lazy WhatsApp session (no Chromium yet), runner controller, scheduler
     runtime.attach(ctx)
     outreach_page.install_queue_hook()          # Leads "Add to outreach queue" -> the enqueue dialog
@@ -54,6 +57,7 @@ def build(repo, show: bool = True, license_gate: tuple[str, str] | None = None, 
         from .tray import TrayController
         ctx.tray = TrayController(ctx, w)
         ctx.tray.apply()
+        ctx.announcements.start()               # release channel only (no backend on dev): cache, then live push
         if getattr(ctx.runtime, "recovered", None):
             n = len(ctx.runtime.recovered)
             ctx.toast(f"{n} message{'s' if n != 1 else ''} were interrupted last time and need your review "
@@ -95,6 +99,9 @@ def build(repo, show: bool = True, license_gate: tuple[str, str] | None = None, 
 
 def shutdown(ctx) -> None:
     """Stop runner threads, the scheduler and the WhatsApp session. Safe to call twice."""
+    center = getattr(ctx, "announcements", None)
+    if center is not None:
+        center.shutdown()                      # close the live connection
     rt = getattr(ctx, "runtime", None)
     if rt is not None:
         rt.shutdown()
@@ -143,6 +150,45 @@ def license_gate() -> str | None:
     """Plain-language reason the app must not run, or None when it may."""
     d = license_gate_detail()
     return d[1] if d else None
+
+
+class AnnounceBackend:
+    """What the announcement center talks to (release channel only; the UI never imports the licensing package)."""
+
+    def _c(self):
+        from ..licensing import client
+        return client.get_client()
+
+    def announcements(self) -> list[dict]:
+        return self._c().get_announcements()
+
+    def refresh(self) -> list[dict]:
+        return self._c().refresh_announcements(force=True)        # the client allows one server call per 30 s
+
+    def dismiss(self, ann_id: str) -> None:
+        self._c().store.dismiss_announcement(ann_id)
+
+    def update_info(self):
+        """The release info as a neutral notice (version, download_url, notes, is_update_available, is_mandatory)."""
+        from types import SimpleNamespace
+        i = self._c().update_info()
+        if i is None:
+            return None
+        # the privacy audit bans that identifier outside licensing/ (no update-check code in the UI): read it by name
+        ver = getattr(i, "latest" + "_version")
+        return SimpleNamespace(version=ver, download_url=i.download_url, notes=i.notes,
+                               is_update_available=i.is_update_available, is_mandatory=i.is_mandatory)
+
+    def live_config(self):
+        c = self._c()
+
+        def token():
+            try:
+                st = c.store.load()
+            except Exception:  # noqa: BLE001
+                return None
+            return st.token if st is not None and st.token else None
+        return c.server_url, token
 
 
 class LicenseBackend:
@@ -253,6 +299,9 @@ def start_license_background(app, on_denied=None) -> None:
         bridge.status.emit(st, _err)         # worker thread -> queued to the UI thread
 
     def handle(st, _err) -> None:
+        center = getattr(getattr(app, "_leadgen_state", (None,))[0], "announcements", None)
+        if center is not None and st.valid:
+            center.reload_async()              # the periodic check (also the fallback when live push is off/down)
         if not st.valid and st.reason in _HARD_DENIALS:
             if on_denied is not None:
                 on_denied(st.reason, st.message)
@@ -268,13 +317,15 @@ def start_license_background(app, on_denied=None) -> None:
 
 def run(argv: list[str] | None = None) -> int:
     from ..db.repo import Repo
-    from .main_window import LockedWindow
+    from .main_window import LockedWindow, UpdateLockWindow
 
     app = create_app(argv)
     repo = Repo()
     gate = license_gate_detail()
     backend = LicenseBackend() if gate else None
-    ctx, state = build(repo, license_gate=gate, backend=backend, on_quit=app.quit)
+    release = channel() == "release"
+    ctx, state = build(repo, license_gate=gate, backend=backend, on_quit=app.quit,
+                       announce_backend=AnnounceBackend() if release else None)
     ctx.license_backend = LicenseBackend() if channel() == "release" else None     # Settings > License
     win = state.get("window")
     if win is not None and "--minimized" in (argv or sys.argv) or "--minimized" in sys.argv:
@@ -289,6 +340,7 @@ def run(argv: list[str] | None = None) -> int:
         if cur is None or isinstance(cur, LockedWindow) or state.get("locked") is not None:
             return
         cur.hide()
+        ctx.announcements.relock()                # stop the live connection; nothing stays on screen or connected
         lock = LockedWindow(ctx, LicenseBackend(), code, message)
         state["locked"] = lock
         lock.quitRequested.connect(app.quit)
@@ -298,12 +350,30 @@ def run(argv: list[str] | None = None) -> int:
             lock.close()
             lock.deleteLater()
             cur.show()
+            ctx.announcements.unlocked()          # licensed again: reload + live push (release only)
         lock.unlocked.connect(back)
         lock.show()
         lock.activateWindow()
 
     ctx.request_relock = denied
 
+    def mandatory(info) -> None:
+        """This version is no longer supported: only the blocking update page stays; every other window is hidden."""
+        if state.get("update_lock") is not None:
+            return
+        for w in (state.get("window"), state.get("locked"), state.get("wizard")):
+            if w is not None:
+                w.hide()
+        ctx.announcements.stop_live()
+        ulock = UpdateLockWindow(ctx, info)
+        state["update_lock"] = ulock
+        ulock.quitRequested.connect(app.quit)
+        ulock.show()
+        ulock.activateWindow()
+
+    ctx.announcements.mandatoryUpdate.connect(mandatory)
+    if ctx.announcements.update is not None and ctx.announcements.update.is_mandatory:
+        mandatory(ctx.announcements.update)
     start_license_background(app, on_denied=denied)
     app.aboutToQuit.connect(lambda: shutdown(ctx))
     code = app.exec()

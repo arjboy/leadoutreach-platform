@@ -54,6 +54,29 @@ class LockedWindow(ChromeMixin, QMainWindow):
         self.init_chrome(caption_h=40)          # frameless: floating minimize/maximize/close, header is draggable
 
 
+class UpdateLockWindow(ChromeMixin, QMainWindow):
+    """A build that is no longer supported: ONLY the blocking update page, no app pages behind it."""
+    quitRequested = Signal()
+
+    def __init__(self, ctx: AppContext, info=None) -> None:
+        super().__init__()
+        from .pages.update_lock import UpdateLockPage
+        self.ctx = ctx
+        self.setWindowTitle(branding.APP_NAME)
+        self.setMinimumSize(860, 640)
+        self.resize(1100, 700)
+        root = QWidget()
+        root.setObjectName("AppRoot")
+        root.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setCentralWidget(root)
+        lay = QVBoxLayout(root)
+        lay.setContentsMargins(40, 32, 40, 32)
+        self.page = UpdateLockPage(info)
+        lay.addWidget(self.page)
+        self.page.quitRequested.connect(self.quitRequested.emit)
+        self.init_chrome(caption_h=40)
+
+
 class MainWindow(ChromeMixin, QMainWindow):
     def __init__(self, ctx: AppContext) -> None:
         super().__init__()
@@ -81,6 +104,14 @@ class MainWindow(ChromeMixin, QMainWindow):
         self.topbar = TopBar()
         self.topbar.attach_projects(ctx)
         rl.addWidget(self.topbar)
+        from .widgets.notifications import UpdateBanner
+
+        center = getattr(ctx, "announcements", None)
+        self.update_banner = None
+        if center is not None:
+            self.topbar.attach_announcements(center)
+            self.update_banner = UpdateBanner(center, branding.APP_NAME)
+            rl.addWidget(self.update_banner)
         self.content = QWidget()
         self.content.setObjectName("PageHost")
         self.content.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -176,6 +207,9 @@ class MainWindow(ChromeMixin, QMainWindow):
 
     def current_page(self) -> QWidget | None:
         return self.pages.get(self.current_key) if self.current_key else None
+
+    def open_notifications(self) -> None:
+        self.topbar.bell.open_panel()
 
     def _global_search(self, text: str) -> None:
         self.navigate("leads", {"text": text})

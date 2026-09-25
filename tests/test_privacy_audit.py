@@ -47,7 +47,7 @@ ALLOWED_PY = {
     "other-http": {"leadgen/services/netguard.py": "7"},
     "qt-network": {"leadgen/services/live_announcements.py": "9"},      # QNetworkRequest: the handshake header
     "qt-websocket": {"leadgen/services/live_announcements.py": "9"},
-    "browser-launch": {"leadgen/ui/pages/lead_detail.py": "8"},
+    "browser-launch": {"leadgen/ui/pages/lead_detail.py": "8", "leadgen/ui/announcements.py": "8"},
 }
 ALLOWED_JS = {
     "node-outbound": {},

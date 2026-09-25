@@ -103,6 +103,10 @@ class TopBar(QWidget):
         self.palette_btn = button("", "command", "ghost", tooltip="Command palette (Ctrl+K)")
         self.palette_btn.clicked.connect(self.paletteRequested.emit)
         lay.addWidget(self.palette_btn)
+        from .notifications import NotificationBell
+
+        self.bell = NotificationBell()          # hidden until announcements are attached (release channel)
+        lay.addWidget(self.bell)
         self.theme_btn = QPushButton()
         self.theme_btn.setProperty("variant", "ghost")
         self.theme_btn.setProperty("icononly", True)
@@ -147,6 +151,9 @@ class TopBar(QWidget):
 
     def attach_projects(self, ctx) -> None:
         self.crumb_root.attach(ctx)
+
+    def attach_announcements(self, center) -> None:
+        self.bell.attach(center)
 
     def set_title(self, title: str) -> None:
         self.crumb.setText(title)
