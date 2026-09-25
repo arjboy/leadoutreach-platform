@@ -243,7 +243,7 @@ class WhatsAppPanel(QWidget):
 
         # ---- linking card (QR / pairing code)
         self.link = Card("Link a WhatsApp account")
-        self.link_steps = label(LINK_STEPS, wrap=True)
+        self.link_steps = label(LINK_STEPS, wrap=True, rich=True)
         self.link_steps.setTextFormat(Qt.TextFormat.RichText)
         self.qr_label = QLabel()
         self.qr_label.setAlignment(Qt.AlignmentFlag.AlignCenter)

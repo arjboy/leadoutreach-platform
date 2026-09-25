@@ -26,8 +26,18 @@ def set_prop(w: QWidget, name: str, value) -> None:
         repolish(w)
 
 
-def label(text: str = "", role: str | None = None, wrap: bool = False, selectable: bool = False) -> QLabel:
+def plain_tip(text: str) -> str:
+    """Tooltip text that Qt will not treat as HTML (tooltips auto-detect rich text). Lead/project names are untrusted:
+    a zero-width space after '<' breaks any tag while looking identical."""
+    return (text or "").replace("<", "<" + chr(0x200B))
+
+
+def label(text: str = "", role: str | None = None, wrap: bool = False, selectable: bool = False,
+          rich: bool = False) -> QLabel:
+    """QLabel that shows ``text`` literally. QLabel would otherwise auto-detect HTML, and lead names, notes, cities and
+    project names come from scraped/imported data. Pass ``rich=True`` only for our own fixed markup."""
     lb = QLabel(text)
+    lb.setTextFormat(Qt.TextFormat.RichText if rich else Qt.TextFormat.PlainText)
     if role:
         lb.setProperty("role", role)
     if role in ("display", "h1"):
@@ -65,10 +75,11 @@ class ElidedLabel(QLabel):
 
     def __init__(self, text: str = "", role: str | None = None) -> None:
         super().__init__(text)
+        self.setTextFormat(Qt.TextFormat.PlainText)
         if role:
             self.setProperty("role", role)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.setToolTip(text)
+        self.setToolTip(plain_tip(text))
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802
         return QSize(24, super().minimumSizeHint().height())

@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QMenu, QSizePolicy
 from ...services.accounts import AccountInfo
 from .. import runtime, theme
 from .badge import paint_pill, pill_width
-from .base import FlowLayout, button, label
+from .base import FlowLayout, button, label, plain_tip
 from .dialogs import ConfirmDialog
 
 CHANNEL_NAME = {"whatsapp": "WhatsApp", "email": "Email"}
@@ -30,7 +30,7 @@ class AccountChip(QWidget):
         self.selected = selected
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        self.setToolTip(f"{acct.label}: {acct.status_text}" + (f"  ·  {acct.address}" if acct.address else ""))
+        self.setToolTip(plain_tip(f"{acct.label}: {acct.status_text}" + (f"  ·  {acct.address}" if acct.address else "")))
         theme.on_change(lambda *_: self.update(), self)
 
     def text(self) -> str:

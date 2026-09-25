@@ -20,6 +20,7 @@ from PySide6.QtWidgets import QHeaderView, QStyledItemDelegate, QStyleOptionView
 from ...db.repo import SORTABLE
 from ...services.phone import display_phone
 from .. import fmt, icons, theme
+from ..widgets.base import plain_tip
 from ..widgets.badge import paint_pill, paint_tag, role_for
 from ..widgets.project import paint_project_chip
 
@@ -242,7 +243,8 @@ class LeadsModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.CheckStateRole and key == "sel":
             return Qt.CheckState.Checked if lead["id"] in self.checked else Qt.CheckState.Unchecked
         if role == Qt.ItemDataRole.ToolTipRole and key in ("name", "website", "email", "tags"):
-            return self.display(lead, key) if key != "name" else f"{lead.get('name')}\n{lead.get('address') or ''}"
+            return plain_tip(self.display(lead, key) if key != "name"
+                             else f"{lead.get('name')}\n{lead.get('address') or ''}")
         return None
 
     def sort(self, column: int, order=Qt.SortOrder.AscendingOrder) -> None:

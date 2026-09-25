@@ -13,7 +13,7 @@ from ...db.repo import PIPELINES, STATUSES
 from ...services.phone import display_phone, wa_link
 from .. import fmt, icons, theme
 from ..widgets import Badge, TagInput, button, divider, label
-from ..widgets.base import LayoutButton
+from ..widgets.base import LayoutButton, plain_tip
 from ..widgets.project import ProjectChip
 
 
@@ -99,7 +99,7 @@ class LeadDetail(QWidget):
         self.project_chip = None
         if pr is not None:
             self.project_chip = ProjectChip(pr["name"], pr["color"], max_width=220)
-            self.project_chip.setToolTip(f"Project: {pr['name']}")
+            self.project_chip.setToolTip(plain_tip(f"Project: {pr['name']}"))
             meta.addWidget(self.project_chip)
         lay.addLayout(meta)
         chips = QHBoxLayout()
@@ -143,11 +143,11 @@ class LeadDetail(QWidget):
             ("phone", "Phone", phone_disp, "+" + lead["phone_norm"] if lead.get("phone_norm") else None,
              wa_link(lead.get("phone_norm") or "") or None),
             ("mail", "Email", lead.get("email") or "", None,
-             f"mailto:{lead['email']}" if lead.get("email") else None),
+             fmt.safe_mailto(lead.get("email"))),
             ("globe", "Website", fmt.domain(lead.get("website")), lead.get("website") or None,
              self._http(lead.get("website"))),
             ("instagram", "Instagram", lead.get("instagram") or "", None, None),
-            ("map-pin", "Address", lead.get("address") or "", None, lead.get("place_url") or None),
+            ("map-pin", "Address", lead.get("address") or "", None, fmt.safe_web_url(lead.get("place_url"))),
         ]
         box = QVBoxLayout()
         box.setSpacing(0)
@@ -160,7 +160,8 @@ class LeadDetail(QWidget):
             r.copied.connect(lambda t, v: self.ctx.toast(f"{t} copied to clipboard", "success", timeout=1800))
             box.addWidget(r)
         if lead.get("place_url") and not lead.get("address"):
-            r = _ContactRow("map-pin", "Google Maps", "Open listing", lead["place_url"], lead["place_url"])
+            r = _ContactRow("map-pin", "Google Maps", "Open listing", lead["place_url"],
+                            fmt.safe_web_url(lead["place_url"]))
             box.addWidget(r)
         lay.addLayout(box)
         if missing:
@@ -223,9 +224,7 @@ class LeadDetail(QWidget):
 
     @staticmethod
     def _http(url: str | None) -> str | None:
-        if not url:
-            return None
-        return url if "://" in url else "https://" + url
+        return fmt.safe_web_url(url)          # http(s) only: scraped/imported websites are untrusted
 
     def _all_tags(self) -> list[str]:
         rows = self.ctx.repo.db.conn().execute(

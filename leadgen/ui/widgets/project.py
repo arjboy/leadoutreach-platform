@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QPushButton, QSizePoli
 
 from ...db.migrations import PROJECT_PALETTE
 from .. import icons, theme
-from .base import repolish
+from .base import plain_tip, repolish
 
 ALL_PROJECTS = "All projects"
 
@@ -250,6 +250,7 @@ class ProjectSwitcher(QPushButton):
         self.dot = _Dot(None, 10)
         lay.addWidget(self.dot)
         self.name = QLabel(ALL_PROJECTS)
+        self.name.setTextFormat(Qt.TextFormat.PlainText)
         self.name.setStyleSheet("font-weight: 600; background: transparent;")
         lay.addWidget(self.name)
         self.chev = QLabel()
@@ -276,7 +277,7 @@ class ProjectSwitcher(QPushButton):
         self._name_text = text
         fm = QFontMetrics(self.name.font())
         self.name.setText(fm.elidedText(text, Qt.TextElideMode.ElideRight, 190))
-        self.name.setToolTip(text if self.name.text() != text else "")
+        self.name.setToolTip(plain_tip(text) if self.name.text() != text else "")
         self.dot.set_color(pr["color"] if pr else None)
         self.setFixedWidth(min(fm.horizontalAdvance(text), 190) + 12 + 10 + 8 + 14 + 8 + 12 + 14)
         repolish(self)
@@ -309,6 +310,7 @@ class ProjectSelector(QPushButton):
         self.dot = _Dot(None, 10)
         lay.addWidget(self.dot)
         self.name = QLabel("Choose a project")
+        self.name.setTextFormat(Qt.TextFormat.PlainText)
         self.name.setStyleSheet("font-weight: 600; background: transparent;")
         lay.addWidget(self.name)
         chev = QLabel()
