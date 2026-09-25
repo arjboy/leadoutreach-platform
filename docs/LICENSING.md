@@ -118,7 +118,7 @@ and failed, number of projects/WhatsApp accounts/email accounts, OS name and app
 include names, phone numbers, e-mail addresses, message text or any other content. The heartbeat also
 downloads announcements and release info.
 
-**Exact sentence for the privacy panel** (replaces any "no servers" claim):
+**Detailed disclosure** (the shipped panel text is shorter: "everything stays on this computer except the license check and anonymous usage counts (counts only, never lead or message content)... you can turn the usage counts off in Settings"; the switch is Settings > General > Privacy, setting `share_usage_stats`):
 
 > LeadGen talks to one server of ours, only for licensing: when you activate and about every six hours it
 > sends your license key (at activation), a scrambled hardware fingerprint, the app version and, unless you
