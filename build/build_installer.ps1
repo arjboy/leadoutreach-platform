@@ -1,5 +1,5 @@
 <#
-Compiles dist\LeadGen-Setup-<version>.exe from dist\LeadGen (run build_portable.ps1 first).
+Compiles dist\LeadOutreach-Setup-<version>.exe from dist\LeadOutreach (run build_portable.ps1 first).
   powershell -File build\build_installer.ps1
 Installs Inno Setup via `winget install JRSoftware.InnoSetup` ONLY if ISCC.exe is not found.
 Optional signing (off by default): env LEADGEN_SIGN_THUMBPRINT -> signtool sign /sha1 ... on the setup exe.
@@ -7,11 +7,11 @@ Optional signing (off by default): env LEADGEN_SIGN_THUMBPRINT -> signtool sign 
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $version = (Get-Content (Join-Path $root "VERSION") -Raw).Trim()
-$app = Join-Path $root "dist\LeadGen"
+$app = Join-Path $root "dist\LeadOutreach"
 $ch = Get-Content (Join-Path $app "channel.json") -Raw | ConvertFrom-Json
-$exe = if ($ch.channel -eq "dev") { "LeadGen-DEV.exe" } else { "LeadGen.exe" }
+$exe = if ($ch.channel -eq "dev") { "LeadOutreach-DEV.exe" } else { "LeadOutreach.exe" }
 $suffix = if ($ch.channel -eq "dev") { "-dev" } else { "" }
-if (-not (Test-Path (Join-Path $app $exe))) { throw "$exe missing in dist\LeadGen - run build_portable.ps1" }
+if (-not (Test-Path (Join-Path $app $exe))) { throw "$exe missing in dist\LeadOutreach - run build_portable.ps1" }
 
 function Find-Iscc {
   $c = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe")
@@ -29,7 +29,7 @@ if (-not $iscc) {
 }
 & $iscc "/DAppVersion=$version" "/DExeName=$exe" "/DSuffix=$suffix" (Join-Path $PSScriptRoot "installer.iss")
 if ($LASTEXITCODE) { throw "ISCC failed" }
-$setup = Join-Path $root "dist\LeadGen-Setup-$version$suffix.exe"
+$setup = Join-Path $root "dist\LeadOutreach-Setup-$version$suffix.exe"
 if ($env:LEADGEN_SIGN_THUMBPRINT) {
   & (Get-Command signtool.exe -ErrorAction Stop).Source sign /sha1 $env:LEADGEN_SIGN_THUMBPRINT /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $setup
 }

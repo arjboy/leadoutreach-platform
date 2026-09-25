@@ -8,18 +8,18 @@ Extracts the zip to a temp folder so dist stays clean.
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $version = (Get-Content (Join-Path $root "VERSION") -Raw).Trim()
-$src = Join-Path $root "dist\LeadGen"
+$src = Join-Path $root "dist\LeadOutreach"
 $ch = (Get-Content (Join-Path $src "channel.json") -Raw | ConvertFrom-Json).channel
-$exeName = if ($ch -eq "dev") { "LeadGen-DEV.exe" } else { "LeadGen.exe" }
+$exeName = if ($ch -eq "dev") { "LeadOutreach-DEV.exe" } else { "LeadOutreach.exe" }
 $sfx = if ($ch -eq "dev") { "-dev" } else { "" }
-$zip = Join-Path $root "dist\LeadGen-portable-$version$sfx.zip"
+$zip = Join-Path $root "dist\LeadOutreach-portable-$version$sfx.zip"
 $script:fail = @()
 function Check($ok, $msg) { if ($ok) { "PASS  $msg" } else { "FAIL  $msg"; $script:fail += $msg } }
 
 $tmp = Join-Path $env:TEMP ("lg_verify_" + [guid]::NewGuid().ToString("N").Substring(0, 8))
 New-Item -ItemType Directory $tmp | Out-Null
 Expand-Archive $zip $tmp
-$app = Join-Path $tmp "LeadGen"
+$app = Join-Path $tmp "LeadOutreach"
 $exe = Join-Path $app $exeName
 Check (Test-Path $exe) "$exeName present in zip"
 Check (-not (Test-Path (Join-Path $app "data"))) "zip has no data folder"
@@ -29,7 +29,7 @@ $bad = @(Get-ChildItem $app -Recurse -File -Include *.db, *.sqlite, license.dat 
 Check ($bad.Count -eq 0) "no owner data files (*.db, license.dat) in zip"
 
 function Snap($p) { if (Test-Path $p) { Get-ChildItem $p -Recurse -File -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName } }
-$roots = @($env:APPDATA, $env:LOCALAPPDATA) | ForEach-Object { Join-Path $_ "LeadGen" }
+$roots = @($env:APPDATA, $env:LOCALAPPDATA) | ForEach-Object { Join-Path $_ "LeadOutreach" }
 $before = @($roots | ForEach-Object { Snap $_ })
 $nodesBefore = @(Get-Process node -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
 
@@ -45,11 +45,11 @@ for ($i = 0; $i -lt 40 -and -not $title; $i++) {
 Check (-not $p.HasExited) "process stayed running (no crash on start)"
 Check ([bool]$title) "window title present: '$title'"
 if ($ch -eq "dev") { Check ($title -match "DEV") "dev title is marked DEV" }
-Check ($title -match "Welcome") "first-run wizard reachable (title contains Welcome)"
+Check ($title -match "Welcome to LeadOutreach") "first-run wizard reachable (title contains Welcome to LeadOutreach)"
 Start-Sleep -Seconds 2
 Check (Test-Path (Join-Path $app "data\leadgen.db")) "data\leadgen.db created next to the exe"
 $after = @($roots | ForEach-Object { Snap $_ })
-Check (@($after).Count -eq @($before).Count) "no files written under AppData\Roaming|Local\LeadGen"
+Check (@($after).Count -eq @($before).Count) "no files written under AppData\Roaming|Local\LeadOutreach"
 $newDirs = @(Get-ChildItem $env:APPDATA, $env:LOCALAPPDATA -Directory -ErrorAction SilentlyContinue |
   Where-Object { $_.LastWriteTime -gt $start -and $_.Name -match "leadgen" })
 Check ($newDirs.Count -eq 0) "no leadgen-named folder touched in AppData"

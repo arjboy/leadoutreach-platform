@@ -1,16 +1,16 @@
 <#
-Builds the portable LeadGen folder + zip.
+Builds the portable LeadOutreach folder + zip.
 
   powershell -File build\build_portable.ps1 -Channel dev|release [-Node <node.exe>] [-SkipEngine]
 
-  dev     license gate disabled (LEADGEN_CHANNEL=dev), exe is LeadGen-DEV.exe, window titles get
+  dev     license gate disabled (LEADGEN_CHANNEL=dev), exe is LeadOutreach-DEV.exe, window titles get
           " - DEV (not for distribution)". Never hand this out.
   release license required. FAILS CLOSED: refuses to build while PUBLIC_KEY_B64 in
           leadgen\licensing\pubkey.py is empty (this script never edits that file).
 
-Output: dist\LeadGen\<exe>, dist\LeadGen-portable-<version>[-dev].zip. Data dir = <exe dir>\data, created on
+Output: dist\LeadOutreach\<exe>, dist\LeadOutreach-portable-<version>[-dev].zip. Data dir = <exe dir>\data, created on
 first run; the zip never contains a data\ folder. Version comes from the VERSION file.
-Publisher metadata: company "Arth", product "LeadGen". No e-mail address in any binary metadata.
+Publisher metadata: company "Arth", product "LeadOutreach". No e-mail address in any binary metadata.
 Optional Google sign-in client: if build\oauth_client.json exists (gitignored, never committed, never in a source
 zip) it is validated (must be a Google "Desktop app" client) and bundled as leadgen
 esources\oauth_client.json.
@@ -48,7 +48,7 @@ $oauthSrc = Join-Path $root "build\oauth_client.json"
 if (Test-Path $oauthSrc) {
   try { $oc = Get-Content $oauthSrc -Raw | ConvertFrom-Json } catch { throw "build\oauth_client.json is not valid JSON. Re-download it from Google Cloud Console." }
   if ($oc.PSObject.Properties.Name -contains "web" -and -not ($oc.PSObject.Properties.Name -contains "installed")) {
-    throw "build\oauth_client.json is a 'Web application' client. LeadGen needs a 'Desktop app' OAuth client - create one in Google Cloud Console and download its JSON."
+    throw "build\oauth_client.json is a 'Web application' client. LeadOutreach needs a 'Desktop app' OAuth client - create one in Google Cloud Console and download its JSON."
   }
   $inst = $oc.installed
   if (-not $inst) { throw "build\oauth_client.json is not a Google 'Desktop app' OAuth client file (no 'installed' section)." }
@@ -56,21 +56,21 @@ if (Test-Path $oauthSrc) {
   if ($bad) { throw "build\oauth_client.json is missing required fields: $($bad -join ', ')." }
 }
 
-$exeBase = if ($Channel -eq "dev") { "LeadGen-DEV" } else { "LeadGen" }
+$exeBase = if ($Channel -eq "dev") { "LeadOutreach-DEV" } else { "LeadOutreach" }
 $work = Join-Path $root "build\work"
 $dist = Join-Path $root "dist"
 if (Test-Path $work) { Remove-Item -Recurse -Force $work }
 New-Item -ItemType Directory -Force $work | Out-Null
-if (Test-Path (Join-Path $dist "LeadGen")) { Remove-Item -Recurse -Force (Join-Path $dist "LeadGen") }
+if (Test-Path (Join-Path $dist "LeadOutreach")) { Remove-Item -Recurse -Force (Join-Path $dist "LeadOutreach") }
 New-Item -ItemType Directory -Force $dist | Out-Null
 
 # --- icon
-$ico = Join-Path $root "build\leadgen.ico"
-if (-not (Test-Path $ico)) { & $py (Join-Path $root "build\make_icon.py") $ico; if ($LASTEXITCODE) { throw "icon failed" } }
+$ico = Join-Path $root "leadgen\resources\brand\app.ico"
+if (-not (Test-Path $ico)) { throw "brand icon missing: $ico" }
 
-# --- version resource (company Arth, product LeadGen, no e-mail)
+# --- version resource (company Arth, product LeadOutreach, no e-mail)
 $v = $version.Split("."); $vt = "$($v[0]), $($v[1]), $($v[2]), 0"
-$desc = if ($Channel -eq "dev") { "LeadGen (DEV - not for distribution)" } else { "LeadGen" }
+$desc = if ($Channel -eq "dev") { "LeadOutreach (DEV - not for distribution)" } else { "LeadOutreach" }
 @"
 VSVersionInfo(
   ffi=FixedFileInfo(filevers=($vt), prodvers=($vt), mask=0x3f, flags=0x0, OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)),
@@ -82,7 +82,7 @@ VSVersionInfo(
       StringStruct('InternalName', '$exeBase'),
       StringStruct('LegalCopyright', 'Copyright (c) Arth'),
       StringStruct('OriginalFilename', '$exeBase.exe'),
-      StringStruct('ProductName', 'LeadGen'),
+      StringStruct('ProductName', 'LeadOutreach'),
       StringStruct('ProductVersion', '$version.0')])]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])
   ])
@@ -131,8 +131,8 @@ $required = @("selenium.webdriver.chrome.webdriver","selenium.webdriver.chrome.s
 $tocText = Get-Content $toc -Raw
 $missing = $required | Where-Object { $tocText -notmatch [regex]::Escape("'" + $_ + "'") }
 if ($missing) { throw "Bundle is missing modules: $($missing -join ', ')" }
-$out = Join-Path $dist "LeadGen"
-if ($exeBase -ne "LeadGen") { Move-Item (Join-Path $dist $exeBase) $out }  # release: PyInstaller already wrote dist\LeadGen
+$out = Join-Path $dist "LeadOutreach"
+if ($exeBase -ne "LeadOutreach") { Move-Item (Join-Path $dist $exeBase) $out }  # release: PyInstaller already wrote dist\LeadOutreach
 
 # --- engine (node.exe + wa_engine + production node_modules)
 if (-not $SkipEngine) {
@@ -165,7 +165,7 @@ if ($env:LEADGEN_SIGN_THUMBPRINT) {
 }
 
 # --- signed integrity manifest (release only). MUST be the LAST step that touches the exe (after signing):
-#     any later change to LeadGen.exe / runtime DLL invalidates it and the release exe then fails closed.
+#     any later change to LeadOutreach.exe / runtime DLL invalidates it and the release exe then fails closed.
 if ($Channel -eq "release") {
   $mo = & $py (Join-Path $root "build\make_manifest.py") --sign-key $manifestKey --root $out --frozen "$exeBase.exe"
   if ($LASTEXITCODE) { throw "manifest generation failed" }
@@ -174,9 +174,9 @@ if ($Channel -eq "release") {
 }
 
 # --- zip (defensive: never ship a data folder)
-if (Test-Path (Join-Path $out "data")) { throw "dist\LeadGen\data exists - refusing to zip owner data" }
+if (Test-Path (Join-Path $out "data")) { throw "dist\LeadOutreach\data exists - refusing to zip owner data" }
 $suffix = if ($Channel -eq "dev") { "-dev" } else { "" }
-$zip = Join-Path $dist "LeadGen-portable-$version$suffix.zip"
+$zip = Join-Path $dist "LeadOutreach-portable-$version$suffix.zip"
 if (Test-Path $zip) { Remove-Item -Force $zip }
 Compress-Archive -Path $out -DestinationPath $zip -CompressionLevel Optimal
 "{0}: folder {1:N1} MB, zip {2:N1} MB -> {3}" -f $Channel,

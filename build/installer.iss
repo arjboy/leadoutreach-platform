@@ -1,31 +1,32 @@
-; LeadGen installer (Inno Setup 6). Per-user, no admin. Compile via build\build_installer.ps1.
-; Defines passed by the script: /DAppVersion=x.y.z /DExeName=LeadGen.exe /DSuffix=
+; LeadOutreach installer (Inno Setup 6). Per-user, no admin. Compile via build\build_installer.ps1.
+; Defines passed by the script: /DAppVersion=x.y.z /DExeName=LeadOutreach.exe /DSuffix=
 #ifndef AppVersion
   #define AppVersion "0.1.0"
 #endif
 #ifndef ExeName
-  #define ExeName "LeadGen.exe"
+  #define ExeName "LeadOutreach.exe"
 #endif
 #ifndef Suffix
   #define Suffix ""
 #endif
 
 [Setup]
-AppId={{6B1F3C52-7A0E-4E58-9C55-1EADC0DE0001}
-AppName=LeadGen
+; AppId changed once (pre-release rename LeadGen -> LeadOutreach); keep STABLE from now on.
+AppId={{3E7A9D14-5C82-4B6F-A1D0-7F2B94C6E813}
+AppName=LeadOutreach
 AppVersion={#AppVersion}
 AppPublisher=Arth
 VersionInfoCompany=Arth
-VersionInfoProductName=LeadGen
+VersionInfoProductName=LeadOutreach
 VersionInfoVersion={#AppVersion}.0
-DefaultDirName={localappdata}\Programs\LeadGen
-DefaultGroupName=LeadGen
+DefaultDirName={autopf}\LeadOutreach
+DefaultGroupName=LeadOutreach
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 DisableProgramGroupPage=yes
 OutputDir=..\dist
-OutputBaseFilename=LeadGen-Setup-{#AppVersion}{#Suffix}
-SetupIconFile=leadgen.ico
+OutputBaseFilename=LeadOutreach-Setup-{#AppVersion}{#Suffix}
+SetupIconFile=..\leadgen\resources\brand\app.ico
 UninstallDisplayIcon={app}\{#ExeName}
 Compression=lzma2
 SolidCompression=yes
@@ -39,15 +40,15 @@ Name: "desktopicon"; Description: "Create a &desktop shortcut"; Flags: unchecked
 
 [Files]
 ; NEVER include a data\ folder: user data lives in {app}\data and is created by the app on first run.
-Source: "..\dist\LeadGen\*"; DestDir: "{app}"; Excludes: "data,data\*"; Flags: recursesubdirs ignoreversion createallsubdirs
+Source: "..\dist\LeadOutreach\*"; DestDir: "{app}"; Excludes: "data,data\*"; Flags: recursesubdirs ignoreversion createallsubdirs
 
 [Icons]
-Name: "{group}\LeadGen"; Filename: "{app}\{#ExeName}"
-Name: "{group}\Uninstall LeadGen"; Filename: "{uninstallexe}"
-Name: "{userdesktop}\LeadGen"; Filename: "{app}\{#ExeName}"; Tasks: desktopicon
+Name: "{group}\LeadOutreach"; Filename: "{app}\{#ExeName}"
+Name: "{group}\Uninstall LeadOutreach"; Filename: "{uninstallexe}"
+Name: "{userdesktop}\LeadOutreach"; Filename: "{app}\{#ExeName}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#ExeName}"; Description: "Launch LeadGen"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#ExeName}"; Description: "Launch LeadOutreach"; Flags: nowait postinstall skipifsilent
 
 [Code]
 { The uninstaller removes program files only. The data folder (leads, WhatsApp sessions, settings) is kept

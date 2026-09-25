@@ -16,7 +16,7 @@ is in the exe. So the licensing checks, embedded public key, manifest and salt a
    --windows-console-mode=disable --output-dir=dist leadgen/__main__.py` (use `--onefile` only if startup
    time is acceptable; standalone folder + installer is preferable).
 2. No `.py`/`.pyc` of our code ships. The integrity manifest then hashes the compiled artifacts
-   (the `.pyd`/exe files) instead of `.py` sources: run `build/make_manifest.py --root dist/LeadGen.dist
+   (the `.pyd`/exe files) instead of `.py` sources: run `build/make_manifest.py --root dist/LeadOutreach.dist
    --pattern "*.exe" --pattern "leadgen/*.pyd"` (adjust patterns to the Nuitka layout) after the build, and
    sign with the release manifest key kept off the repo.
 3. Hardening on top (each optional, all bypassable by a dedicated attacker):

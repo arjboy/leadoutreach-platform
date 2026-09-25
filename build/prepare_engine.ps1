@@ -1,14 +1,14 @@
 ﻿<#
-Assembles the portable WhatsApp engine folder that ships next to LeadGen.exe:
+Assembles the portable WhatsApp engine folder that ships next to LeadOutreach.exe:
 
   <out>\node\node.exe          (copied from a Node install; MIT)
   <out>\wa_engine\             (bridge.js, helpers.js, package*.json, production node_modules only)
 
-Usage:  powershell -File build\prepare_engine.ps1 [-Out dist\LeadGen\engine] [-Node "C:\Program Files\nodejs\node.exe"]
-LeadGen finds it at <app dir>\engine\ (see services/wa_baileys.py: find_node / engine_root).
+Usage:  powershell -File build\prepare_engine.ps1 [-Out dist\LeadOutreach\engine] [-Node "C:\Program Files\nodejs\node.exe"]
+LeadOutreach finds it at <app dir>\engine\ (see services/wa_baileys.py: find_node / engine_root).
 #>
 param(
-  [string]$Out = "dist\LeadGen\engine",
+  [string]$Out = "dist\LeadOutreach\engine",
   [string]$Node = ""
 )
 $ErrorActionPreference = "Stop"

@@ -1,19 +1,19 @@
-# Installing LeadGen
+# Installing LeadOutreach
 
 Publisher: Arth. Support: arth.j1911@gmail.com
 
 ## Portable zip
-1. Download `LeadGen-portable-<version>.zip`. If Windows blocked it, right-click the zip > Properties > tick **Unblock** > OK.
-2. Extract the whole folder somewhere you can write to (for example `D:\LeadGen`). Do not run it from inside the zip.
-3. Double-click `LeadGen.exe`. The first-run wizard starts.
-4. Your data is in `LeadGen\data` (created on first run). Copy the whole folder to move or back up. Deleting the folder removes everything.
+1. Download `LeadOutreach-portable-<version>.zip`. If Windows blocked it, right-click the zip > Properties > tick **Unblock** > OK.
+2. Extract the whole folder somewhere you can write to (for example `D:\LeadOutreach`). Do not run it from inside the zip.
+3. Double-click `LeadOutreach.exe`. The first-run wizard starts.
+4. Your data is in `LeadOutreach\data` (created on first run). Copy the whole folder to move or back up. Deleting the folder removes everything.
 
-Nothing is written to AppData or the registry by the app's data layer. The WhatsApp component (`engine\`, a bundled Node.js) runs only while WhatsApp features are in use and is stopped when you close LeadGen.
+Nothing is written to AppData or the registry by the app's data layer. The WhatsApp component (`engine\`, a bundled Node.js) runs only while WhatsApp features are in use and is stopped when you close LeadOutreach.
 
 ## Installer
-Run `LeadGen-Setup-<version>.exe`. It installs per user to `%LOCALAPPDATA%\Programs\LeadGen` (no administrator rights), with a Start Menu shortcut and an optional desktop shortcut. Your data lives in the `data` folder inside the install folder. Updating by running a newer installer keeps it.
+Run `LeadOutreach-Setup-<version>.exe`. It installs per user to `%LOCALAPPDATA%\Programs\LeadOutreach` (no administrator rights), with a Start Menu shortcut and an optional desktop shortcut. Your data lives in the `data` folder inside the install folder. Updating by running a newer installer keeps it.
 
-Uninstall (Settings > Apps, or Start Menu > Uninstall LeadGen) removes the program. It then asks "Also remove my data?" (default **No**). Silent uninstalls always keep data.
+Uninstall (Settings > Apps, or Start Menu > Uninstall LeadOutreach) removes the program. It then asks "Also remove my data?" (default **No**). Silent uninstalls always keep data.
 
 ## Windows SmartScreen (unsigned builds)
 Until the build is code-signed, Windows Defender SmartScreen may say "Windows protected your PC" for the exe or installer.
@@ -28,9 +28,9 @@ both then sign their outputs with SHA-256 and a timestamp. Azure Trusted Signing
 ## Build channels
 | | `-Channel dev` | `-Channel release` |
 |---|---|---|
-| exe | `LeadGen-DEV.exe`, title suffix " - DEV (not for distribution)" | `LeadGen.exe` |
+| exe | `LeadOutreach-DEV.exe`, title suffix " - DEV (not for distribution)" | `LeadOutreach.exe` |
 | license | gate disabled (`LEADGEN_CHANNEL=dev`, also `channel.json`) | required |
-| zip | `LeadGen-portable-<v>-dev.zip` | `LeadGen-portable-<v>.zip` |
+| zip | `LeadOutreach-portable-<v>-dev.zip` | `LeadOutreach-portable-<v>.zip` |
 
 **Release fails closed:** `build_portable.ps1 -Channel release` aborts while `PUBLIC_KEY_B64` in
 `leadgen/licensing/pubkey.py` is empty. Before the first release: embed the production public key(s) and `SERVER_URL`,

@@ -1,6 +1,6 @@
 # Third-party notices
 
-LeadGen's WhatsApp engine bundles the following open-source software. Each is used under its own licence.
+LeadOutreach's WhatsApp engine bundles the following open-source software. Each is used under its own licence.
 
 | Component | Licence | Notes |
 |---|---|---|
@@ -11,4 +11,4 @@ LeadGen's WhatsApp engine bundles the following open-source software. Each is us
 | segno | BSD-3-Clause | QR code rendering (Python) |
 | PySide6 / Qt | LGPL-3.0 | UI |
 
-"WhatsApp" is a trademark of WhatsApp LLC. LeadGen is independent software and is not endorsed by or connected to WhatsApp.
+"WhatsApp" is a trademark of WhatsApp LLC. LeadOutreach is independent software and is not endorsed by or connected to WhatsApp.

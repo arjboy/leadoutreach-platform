@@ -1,6 +1,6 @@
 """Pack leadgen/wa_engine into an encrypted archive at build time (Milestone L).
 
-  python build/prepare_protected_engine.py --key-file engine.key --out dist/LeadGen/engine/wa_engine.lgp
+  python build/prepare_protected_engine.py --key-file engine.key --out dist/LeadOutreach/engine/wa_engine.lgp
   python build/prepare_protected_engine.py --new-key --key-file engine.key --out ...   (creates the key)
 
 The key file holds base64 of 32 bytes. The SAME key must be configured on the license server
@@ -24,7 +24,7 @@ from leadgen.licensing import payload  # noqa: E402
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--src", default=str(ROOT / "leadgen" / "wa_engine"))
-    ap.add_argument("--out", default=str(ROOT / "dist" / "LeadGen" / "engine" / payload.ARCHIVE_NAME))
+    ap.add_argument("--out", default=str(ROOT / "dist" / "LeadOutreach" / "engine" / payload.ARCHIVE_NAME))
     ap.add_argument("--key-file", required=True)
     ap.add_argument("--new-key", action="store_true", help="generate the key file if it does not exist")
     a = ap.parse_args()

@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-DEV_MARKERS = [b"not for distribution", b"LEADGEN_DEV_BUILD", b"LeadGen-DEV", b"DEV (not"]
+DEV_MARKERS = [b"not for distribution", b"LEADGEN_DEV_BUILD", b"LeadOutreach-DEV", b"DEV (not"]
 PRIVATE_EMAIL = [b"rbharillya"]   # the support address in README/docs is intentional; the private one must appear nowhere
 
 
