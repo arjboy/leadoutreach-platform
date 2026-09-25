@@ -182,3 +182,11 @@ entry in `wrangler.jsonc` (`new_sqlite_classes`); nothing else to configure. Opt
 changing it re-shards connections, apps simply reconnect), `LIVE_MAX_SOCKETS_PER_HUB` (1000), `LIVE_CONNECT_PER_MIN` (20
 handshakes per IP per minute). Apply the D1 migration first: `npx wrangler d1 migrations apply leadgen-license --remote`
 (adds `settings` and `email_optout`). The dashboard Settings page sets the check interval and shows connected apps.
+
+## Store integrations (optional, off by default)
+
+Migration `0006` adds plans, SKUs, orders and entitlements. Every `/v1/integrations/*` endpoint answers 404
+until its secret is set: `WEBHOOK_SECRET`, `SHOPIFY_WEBHOOK_SECRET`, `WOOCOMMERCE_WEBHOOK_SECRET`,
+`STRIPE_WEBHOOK_SECRET`, `RAZORPAY_WEBHOOK_SECRET` (`npx wrangler secret put NAME`). For automatic key e-mails
+also set `RESEND_API_KEY` and the `FROM_EMAIL` / `SUPPORT_EMAIL` / `DOWNLOAD_URL` vars. Step-by-step store
+setup: `docs/INTEGRATIONS.md`. Entitlement contract for the app: `docs/ENTITLEMENTS.md`.
