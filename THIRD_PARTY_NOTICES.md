@@ -10,5 +10,6 @@ LeadOutreach's WhatsApp engine bundles the following open-source software. Each 
 | protobufjs, ws, libsignal fork, and other Baileys dependencies | MIT / BSD / Apache-2.0 / ISC | see each package's LICENSE in `engine/wa_engine/node_modules/*` |
 | segno | BSD-3-Clause | QR code rendering (Python) |
 | PySide6 / Qt | LGPL-3.0 | UI |
+| Inter typeface (Copyright The Inter Project Authors, Rasmus Andersson) | SIL Open Font License 1.1 | UI font; full licence text ships with the fonts in `leadgen/resources/fonts/Inter-OFL.txt` |
 
 "WhatsApp" is a trademark of WhatsApp LLC. LeadOutreach is independent software and is not endorsed by or connected to WhatsApp.

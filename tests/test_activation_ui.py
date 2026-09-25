@@ -208,9 +208,7 @@ def test_usage_switch_default_and_persists(qapp, ctx, repo):
     p = ActivationPage(ctx, FakeBackend())
     assert p.usage.box.isChecked() == usage_setting.DEFAULT
     assert p.usage.box.text() == "Share anonymous usage data to help improve the app"
-    assert not p.usage.help.isVisibleTo(p) and p.usage.more.text() == "What's shared?"
-    p.usage.more.click()
-    assert p.usage.help.isVisibleTo(p) and "never lead names" in p.usage.help.text().lower()
+    assert not hasattr(p.usage, "help") and not hasattr(p.usage, "more")   # one line only: no description, no link
     p.usage.box.setChecked(False)
     assert repo.get_setting(usage_setting.SETTING_KEY) == "0"
     be = p.backend

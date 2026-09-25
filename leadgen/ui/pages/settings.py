@@ -448,7 +448,6 @@ class AboutSection(Section):
             r.addWidget(label(k, "kbd"))
             keys.add(r)
         self.lay.addWidget(keys)
-        self.lay.addWidget(label("Inter typeface by Rasmus Andersson, SIL Open Font License 1.1.", "faint"))
         self.finish()
 
 

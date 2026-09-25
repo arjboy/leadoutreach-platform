@@ -312,8 +312,7 @@ class ActivationPage(QWidget):
         outer.addStretch(2)
 
         self.setTabOrder(self.key, self.usage.box)
-        self.setTabOrder(self.usage.box, self.usage.more)
-        self.setTabOrder(self.usage.more, self.activate_btn)
+        self.setTabOrder(self.usage.box, self.activate_btn)
         self.setTabOrder(self.activate_btn, self.quit_btn)
         theme.on_change(lambda *_: self._restyle(), self)
         self._apply_reason(reason_text if self.reason_code else "")

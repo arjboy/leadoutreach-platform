@@ -216,7 +216,6 @@ def test_switch_toggles_the_connection(ctx):
     assert ctx.repo.get_setting("live_announcements") == "0" and lives[0].stopped == 1 and c.live is None
     t.box.setChecked(True)
     assert len(lives) == 2 and lives[1].started == 1
-    assert "light connection" in t.help.text() and "every hour" in t.help.text()
     assert LiveAnnouncementsToggle(ctx).box.isChecked()
 
 
