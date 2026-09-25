@@ -365,13 +365,14 @@ def test_announcements_and_release_filtering(env):
               {"id": "a-crit", "title": "Critical", "level": "critical", "starts_at": now - 5, "max_version": "1.5.0",
                "url": "https://example.com"}):
         env.svc.set_announcement(a)
-    env.svc.set_release({"latest_version": "1.3.0", "min_supported": "1.1.0", "download_url": "https://x/dl",
-                         "notes": "n", "mandatory": False})
     d = activate(env, key).json()
     assert sorted(a["id"] for a in d["announcements"]) == ["a-all", "a-crit"]
-    # app 1.0.0 < min_supported 1.1.0 -> the server marks the update mandatory
+    env.svc.set_release({"latest_version": "1.3.0", "min_supported": "1.1.0", "download_url": "https://x/dl",
+                         "notes": "n", "mandatory": False})
+    # app 1.0.0 < min_supported 1.1.0 -> the server marks the update mandatory (validate is never refused)
+    d = validate(env, d["token"]).json()
     assert d["release"] == {"latest_version": "1.3.0", "min_supported": "1.1.0", "download_url": "https://x/dl",
-                            "notes": "n", "mandatory": True}
+                            "notes": "n", "mandatory": True, "enforce_after": None}
     ok = env.http.post("/v1/validate", json={"token": d["token"], "machine": fake_fp(1).as_machine(),
                                              "app_version": "1.2.0"}).json()
     assert ok["release"]["mandatory"] is False and ok["server_time"] == int(env.clock())

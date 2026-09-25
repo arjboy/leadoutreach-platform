@@ -269,3 +269,12 @@ describe("enforced updates", () => {
     expect((await post("/v1/activate", { key: g2.body.keys[0].key, machine: machine("d") })).status).toBe(200);
   });
 });
+
+describe("contract vector", () => {
+  it("the Worker signs the entitlements token vector byte for byte", async () => {
+    const v = (await import("./fixtures/contract_vectors.json")).default.entitlements_token_vector;
+    const { signToken, verifyToken } = await import("../src/tokens");
+    expect(await signToken(v.seed_b64, v.payload as any)).toBe(v.token);
+    expect((await verifyToken(v.seed_b64, v.token))!.ent).toEqual(v.payload.ent);
+  });
+});

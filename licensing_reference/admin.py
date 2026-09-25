@@ -43,13 +43,14 @@ def main(argv=None) -> int:
     sh = sub.add_parser("show"); sh.add_argument("ident", help="license id or raw key")
     for name in ("revoke", "reset-device"):
         p = sub.add_parser(name); p.add_argument("id", type=int); p.add_argument("--reason", default="")
+    se = sub.add_parser("set-entitlements"); se.add_argument("id", type=int); se.add_argument("json", help="entitlements JSON")
     ex = sub.add_parser("extend"); ex.add_argument("id", type=int); ex.add_argument("--days", type=int, required=True)
     st = sub.add_parser("set-transfers"); st.add_argument("id", type=int); st.add_argument("value", type=int)
     sub.add_parser("stats")
     an = sub.add_parser("announce"); an.add_argument("--id", required=True); an.add_argument("--title", required=True)
     an.add_argument("--body", default=""); an.add_argument("--level", default="info", choices=["info", "warning", "critical"])
     an.add_argument("--url"); an.add_argument("--min-version"); an.add_argument("--max-version"); an.add_argument("--plan")
-    rl = sub.add_parser("release"); rl.add_argument("--latest", required=True); rl.add_argument("--min-supported", default="0")
+    rl = sub.add_parser("release"); rl.add_argument("--latest", required=True); rl.add_argument("--min-supported", default="0"); rl.add_argument("--enforce-after", type=int, default=None)
     rl.add_argument("--url", default=""); rl.add_argument("--notes", default=""); rl.add_argument("--mandatory", action="store_true")
     a = ap.parse_args(argv)
 
@@ -99,6 +100,8 @@ def main(argv=None) -> int:
         svc.revoke(a.id, a.reason); print("revoked"); return 0
     if a.cmd == "reset-device":
         svc.reset_device(a.id, a.reason); print("device binding reset (term clock kept; audit-logged)"); return 0
+    if a.cmd == "set-entitlements":
+        svc.set_entitlements(a.id, json.loads(a.json)); print("entitlements updated"); return 0
     if a.cmd == "extend":
         svc.extend(a.id, a.days); print("extended"); return 0
     if a.cmd == "set-transfers":
@@ -113,7 +116,7 @@ def main(argv=None) -> int:
         print("ok"); return 0
     if a.cmd == "release":
         svc.set_release({"latest_version": a.latest, "min_supported": a.min_supported, "download_url": a.url,
-                         "notes": a.notes, "mandatory": a.mandatory})
+                         "notes": a.notes, "mandatory": a.mandatory, "enforce_after": a.enforce_after})
         print("ok"); return 0
     return 2
 

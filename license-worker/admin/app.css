@@ -284,3 +284,12 @@ th.chk, td.chk { width: 34px; padding-right: 0; }
 .bulkbar .btn.danger:last-child { margin-left: auto; }
 .notice-danger { margin-top: 12px; padding: 10px 12px; border-radius: 8px; background: var(--bad-soft); color: var(--bad); }
 .table-wrap th.stickyr, .table-wrap td.stickyr { position: sticky; right: 0; background: var(--panel); box-shadow: -8px 0 8px -8px rgba(0,0,0,.35); }
+
+/* entitlements editor */
+.ent-editor h3 { font-size: 13px; margin: 14px 0 8px; }
+.ent-editor h3:first-child { margin-top: 0; }
+.lim-grid { display: grid; gap: 8px; }
+.lim-row { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(90px, 140px) auto; gap: 10px; align-items: center; }
+.lim-row label:first-child { font-weight: 550; font-size: 13px; }
+.feat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px 14px; }
+@media (max-width: 720px) { .lim-row { grid-template-columns: 1fr; gap: 4px; } }

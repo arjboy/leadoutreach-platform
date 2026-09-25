@@ -5,6 +5,7 @@
 import puppeteer from "puppeteer-core";
 import { spawn, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { createHmac } from "node:crypto";
 
 const LIVE = process.env.LIVE || "";
 const PORT = 8798;
@@ -21,7 +22,7 @@ if (!LIVE) {
   TOKEN = TOKEN || readFileSync(".dev.vars", "utf8").match(/^ADMIN_TOKEN=(.+)$/m)[1].trim();
   execFileSync(npx, ["wrangler", "d1", "migrations", "apply", "leadgen-license", "--local"], { stdio: "ignore", shell: true });
   execFileSync("node", ["scripts/seed-demo.mjs"], { stdio: "ignore" });
-  dev = spawn(npx, ["wrangler", "dev", "--port", String(PORT)], { stdio: "ignore", shell: true });
+  dev = spawn(npx, ["wrangler", "dev", "--port", String(PORT), "--var", "WEBHOOK_SECRET:dash-check-secret"], { stdio: "ignore", shell: true });
   for (let i = 0; i < 60; i++) { try { if ((await fetch(BASE + "/admin/")).ok) break; } catch {} await wait(1000); }
 }
 const problems = [];
@@ -32,6 +33,7 @@ try {
   await page.setViewport({ width: 1440, height: 900 });
   page.on("console", (m) => { if (["error", "warning"].includes(m.type()) && !m.text().includes("401")) problems.push(`[console.${m.type()}] ${m.text()}`); });
   page.on("pageerror", (e) => problems.push("[pageerror] " + e.message));
+  page.on("response", (r) => { if (r.status() === 404) console.log("404 ->", r.url()); });
   await page.evaluateOnNewDocument((t) => sessionStorage.setItem("lg_admin_token", t), TOKEN);
   const go = async (hash, sel) => { await page.goto(`${BASE}/admin/#/${hash}`); await page.reload({ waitUntil: "networkidle0" }); await page.waitForSelector(sel, { timeout: 10000 }); await wait(300); };
   const shot = async (n) => { await wait(300); await page.screenshot({ path: `${OUT}/${n}.png` }); };
@@ -119,6 +121,82 @@ try {
     await page.$$eval("dialog[open] button", (bs) => bs.find((b) => b.textContent.startsWith("Remove ")).click()); await wait(900);
     check((await rows()) === live, "devices: bulk remove leaves only live devices");
     await page.click("input[aria-label='Show revoked and expired']");
+  }
+
+  if (!LIVE) {
+    // ---- plans / integrations / orders / entitlements / releases
+    const setVal = (sel, v) => page.$eval(sel, (el, x) => { el.value = x; el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); }, v);
+    const bodyText = () => page.$eval("body", (b) => b.textContent);
+    const waitText = (t) => page.waitForFunction((x) => document.body.textContent.includes(x), { timeout: 8000 }, t);
+
+    await go("plans", "table");
+    const ptxt = await bodyText();
+    check(["Trial", "Starter", "Pro", "Unlimited"].every((n) => ptxt.includes(n)), "plans: default templates listed");
+    await shot("21-plans");
+    await clickText("button", "+ New plan"); await page.waitForSelector("dialog[open]");
+    await page.type("dialog[open] input[aria-label='Plan name']", "Dash Plan");
+    await page.click("dialog[open] input[data-unl='leads_per_day']");
+    await setVal("dialog[open] input[data-limit='leads_per_day']", "42");
+    await page.click("dialog[open] input[data-feature='export']");
+    await shot("22-plan-form");
+    await clickText("dialog[open] button", "Create plan"); await page.waitForFunction(() => !document.querySelector("dialog[open]")); await wait(500);
+    await go("plans", "table");
+    check((await bodyText()).includes("Dash Plan"), "plans: created plan appears (42 leads/day)");
+    check((await bodyText()).includes("42 leads/day"), "plans: limits summary shown");
+    await clickText("tbody tr button", "Duplicate"); await wait(600);
+
+    await go("integrations", "[data-provider]");
+    const stripeOff = await page.$eval("[data-provider=stripe]", (p) => p.textContent.includes("disabled"));
+    const genOn = await page.$eval("[data-provider=generic]", (p) => p.textContent.includes("enabled") && !p.textContent.includes("disabled"));
+    check(stripeOff && genOn, "integrations: status follows which secrets exist");
+    check((await bodyText()).includes("/v1/integrations/shopify"), "integrations: exact webhook URL shown");
+    await page.type("input[aria-label='New SKU']", "DASH-1");
+    const planVal = await page.$$eval("select[aria-label='Plan for new SKU'] option", (o) => o.find((x) => x.textContent === "Dash Plan").value);
+    await page.select("select[aria-label='Plan for new SKU']", planVal);
+    await page.click("[data-role=add-sku]"); await waitText("DASH-1");
+    check(true, "integrations: SKU mapping added");
+    await setVal("input[aria-label='Test SKU']", "DASH-1");
+    await page.click("[data-role=send-test]"); await waitText("test keys removed");
+    check((await bodyText()).includes("Signature: verified"), "integrations: test order runs signed pipeline and cleans up");
+    await shot("24-integrations");
+
+    // a real signed order through the generic endpoint (no e-mail provider configured locally)
+    const ORDER_ID = "DASH-" + Date.now();
+    const raw = JSON.stringify({ order_id: ORDER_ID, customer: { name: "Dash Customer", email: "dash@example.com" }, items: [{ sku: "DASH-1", quantity: 2 }] });
+    const ts = String(Math.floor(Date.now() / 1000));
+    const res = await fetch(BASE + "/v1/integrations/order", { method: "POST", body: raw, headers: { "content-type": "application/json", "x-timestamp": ts, "x-signature": createHmac("sha256", "dash-check-secret").update(raw).digest("hex") } });
+    check(res.status === 200, "order webhook accepted (" + res.status + ")");
+    await go("orders", "table");
+    check((await bodyText()).includes(ORDER_ID.slice(0, 20)) && (await bodyText()).includes("no provider"), "orders: order listed with manual e-mail status");
+    await shot("23-orders");
+    await page.click("[data-role=copy-email]"); await page.waitForSelector("dialog[open] pre");
+    check((await page.$eval("dialog[open] pre", (p) => p.textContent)).includes("Dash Plan"), "orders: e-mail dialog shows plan summary");
+    await clickText("dialog[open] button", "Mark as sent"); await page.waitForFunction(() => !document.querySelector("dialog[open]")); await wait(700);
+    check((await bodyText()).includes("sent "), "orders: mark as sent updates status");
+
+    await go("licenses", "table");
+    await page.$eval("tbody tr", (r) => r.click()); await page.waitForSelector("[data-panel=entitlements]");
+    await page.click("[data-panel=entitlements] input[data-unl='projects']");
+    await setVal("[data-panel=entitlements] input[data-limit='projects']", "3");
+    await shot("25-entitlements");
+    await page.click("[data-role=save-ent]"); await waitText("Saved");
+    check(true, "license: entitlements saved");
+
+    await go("licenses", "table");
+    await clickText("button", "+ Generate keys"); await page.waitForSelector("dialog[open] select[aria-label='Plan template']");
+    const dv = await page.$$eval("select[aria-label='Plan template'] option", (o) => o.find((x) => x.textContent.startsWith("Dash Plan")).value);
+    await page.select("select[aria-label='Plan template']", dv);
+    await page.click("dialog[open] input[aria-label='Customize for this key']");
+    check(!(await page.$eval("[data-role=overrides]", (e) => e.classList.contains("hidden"))), "generate: customize reveals per-key overrides");
+    await clickText("dialog[open] button", "Generate"); await page.waitForSelector("dialog[open] .keybox");
+    check((await bodyText()).includes("Dash Plan"), "generate: results show the plan");
+    await clickText("dialog[open] button", "Done"); await wait(300);
+
+    await go("releases", "input[type=datetime-local]");
+    await page.$$eval("label.check", (ls) => { const i = ls.find((l) => l.textContent.includes("Mandatory update")).querySelector("input"); if (!i.checked) i.click(); });
+    await setVal("input[aria-label='Require update after']", "2030-01-01T10:00");
+    check((await bodyText()).includes("warning banner"), "releases: preview explains countdown then block");
+    await shot("26-releases");
   }
 } catch (e) { problems.push("script error: " + e.message); }
 await browser.close();

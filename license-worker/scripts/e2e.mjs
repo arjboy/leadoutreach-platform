@@ -2,8 +2,9 @@
 // generates keys through the admin API, verifies the token with node:crypto and the public key,
 // then drives the REAL Python client (leadgen/licensing) if present (else only the Node client runs).
 import { spawn, spawnSync } from "node:child_process";
-import { createPublicKey, verify } from "node:crypto";
+import { createHmac, createPublicKey, verify } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 
 const PORT = 8798;
 const URL_ = `http://127.0.0.1:${PORT}`;
@@ -21,7 +22,7 @@ mkdirSync(".e2e-tmp", { recursive: true });
 const npx = win ? "npx.cmd" : "npx";
 const mig = spawnSync(npx, ["wrangler", "d1", "migrations", "apply", "leadgen-license", "--local", "--persist-to", STATE], { encoding: "utf8", shell: win });
 if (mig.status !== 0) { console.error(mig.stdout, mig.stderr); process.exit(1); }
-const dev = spawn(npx, ["wrangler", "dev", "--port", String(PORT), "--persist-to", STATE], { shell: win, stdio: ["ignore", "pipe", "pipe"] });
+const dev = spawn(npx, ["wrangler", "dev", "--port", String(PORT), "--persist-to", STATE, "--var", "WEBHOOK_SECRET:e2e-webhook-secret"], { shell: win, stdio: ["ignore", "pipe", "pipe"] });
 const stop = () => { try { if (win) spawnSync("taskkill", ["/pid", String(dev.pid), "/T", "/F"]); else dev.kill(); } catch {} };
 process.on("exit", stop);
 const assert = (c, m) => { if (!c) { console.error("FAIL:", m); stop(); process.exit(1); } console.log("ok -", m); };
@@ -79,6 +80,37 @@ assert(st.body.check_interval_seconds === 300, "check interval is clamped to 300
 await adm("PUT", "/settings", { check_interval_seconds: 3600 });
 const refused = await new Promise((res) => { const w = new WebSocket(`ws://127.0.0.1:${PORT}/v1/live`); w.onopen = () => res(false); w.onerror = () => res(true); setTimeout(() => res(false), 5000); });
 assert(refused, "/v1/live without a token is refused")
+
+// --- entitlements, plans, store orders, enforced updates
+const plan = await adm("POST", "/plans", { name: "E2E Plan", term_seconds: 30 * 86400, entitlements: { limits: { leads_per_day: 12, messages_per_day: 0 }, features: { export: false } } });
+assert(plan.status === 201, "plan created");
+await adm("PUT", "/skus", { sku: "E2E-SKU", plan_id: plan.body.id, quantity_per_unit: 1 });
+const rawOrder = JSON.stringify({ order_id: "E2E-" + Date.now(), customer: { name: "E2E", email: "e2e@example.com" }, items: [{ sku: "E2E-SKU", quantity: 1 }] });
+const hook = (raw, sigSecret) => fetch(URL_ + "/v1/integrations/order", { method: "POST", headers: { "content-type": "application/json", "x-timestamp": String(Math.floor(Date.now() / 1000)), "x-signature": createHmac("sha256", sigSecret).update(raw).digest("hex") }, body: raw });
+assert((await hook(rawOrder, "wrong-secret")).status === 401, "order webhook with a bad signature is refused");
+const okHook = await hook(rawOrder, "e2e-webhook-secret");
+assert(okHook.status === 200 && (await okHook.json()).results[0].keys_issued === 1, "signed order webhook issues a key");
+assert((await (await hook(rawOrder, "e2e-webhook-secret")).json()).results[0].result === "duplicate", "webhook retry is idempotent");
+const ords = await adm("GET", "/orders");
+const ord = ords.body.orders[0];
+const rev = await adm("POST", `/orders/${ord.id}/reveal`, {});
+const orderKey = /LOUT(?:-[0-9A-Z]{4}){5}/.exec(rev.body.email.body)[0];
+const oa = await (await post({ key: orderKey, machine: await machine(21), app_version: "1.0.0" })).json();
+assert(oa.license.entitlements.limits.leads_per_day === 12 && oa.license.entitlements.features.export === false && oa.license.plan_name === "E2E Plan", "order key activates with the plan's entitlements");
+const tokEnt = JSON.parse(Buffer.from(oa.token.split(".")[1], "base64url")).ent;
+assert(isDeepStrictEqual(tokEnt, oa.license.entitlements), "signed token carries the same entitlements");
+const licId = (await adm("GET", `/orders/${ord.id}`)).body.licenses[0].id;
+assert((await adm("PATCH", `/licenses/${licId}/entitlements`, { entitlements: { limits: { leads_per_day: 77 } } })).status === 200, "entitlement edit accepted");
+const vv = await (await fetch(URL_ + "/v1/validate", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: oa.token, machine: await machine(21), app_version: "1.0.0" }) })).json();
+assert(vv.license.entitlements.limits.leads_per_day === 77, "edited entitlements appear at the next validate");
+await adm("PUT", "/releases", { latest_version: "9.0.0", min_supported: "8.0.0", mandatory: true, enforce_after: Math.floor(Date.now() / 1000) + 86400 });
+const oldAct = await post({ key: k2 ?? gen.body.keys[2].key, machine: await machine(22), app_version: "1.0.0" });
+assert(oldAct.status === 426 && (await oldAct.json()).error.code === "update_required", "new activation from an old app -> update_required");
+const rel = await (await fetch(URL_ + "/v1/validate", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: oa.token, machine: await machine(21), app_version: "1.0.0" }) })).json();
+assert(rel.release.enforce_after > 0 && rel.release.mandatory === true, "validate returns enforce_after + mandatory");
+await adm("PUT", "/releases", { latest_version: "1.0.0" });
+const dis = await fetch(URL_ + "/v1/integrations/stripe", { method: "POST", body: "{}" });
+assert(dis.status === 404, "provider without its secret answers 404");
 
 let which = "node client only";
 if (existsSync(PY) && existsSync("../leadgen/licensing/client.py")) {

@@ -24,7 +24,9 @@ CREATE TABLE IF NOT EXISTS licenses(
   notes TEXT,
   transfers_remaining INTEGER NOT NULL DEFAULT 1,
   transfers_used INTEGER NOT NULL DEFAULT 0,
-  term_seconds INTEGER
+  term_seconds INTEGER,
+  entitlements_json TEXT,
+  plan_name TEXT
 );
 CREATE TABLE IF NOT EXISTS activation_log(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -41,7 +43,7 @@ CREATE TABLE IF NOT EXISTS announcements(
 );
 CREATE TABLE IF NOT EXISTS release(
   id INTEGER PRIMARY KEY CHECK (id = 1),
-  latest_version TEXT, min_supported TEXT, download_url TEXT, notes TEXT, mandatory INTEGER
+  latest_version TEXT, min_supported TEXT, download_url TEXT, notes TEXT, mandatory INTEGER, enforce_after INTEGER
 );
 """
 
@@ -64,6 +66,13 @@ class Storage:
         if "term_seconds" not in cols:  # databases created before custom terms existed
             self._db.execute("ALTER TABLE licenses ADD COLUMN term_seconds INTEGER")
 
+        if "entitlements_json" not in cols:  # databases created before entitlements existed (they read as unlimited)
+            self._db.execute("ALTER TABLE licenses ADD COLUMN entitlements_json TEXT")
+            self._db.execute("ALTER TABLE licenses ADD COLUMN plan_name TEXT")
+        rcols = {r["name"] for r in self._db.execute("PRAGMA table_info(release)").fetchall()}
+        if "enforce_after" not in rcols:
+            self._db.execute("ALTER TABLE release ADD COLUMN enforce_after INTEGER")
+
     def close(self):
         self._db.close()
 
@@ -80,14 +89,15 @@ class Storage:
         with self._lock:
             return self._db.execute(sql, args).rowcount
 
-    def insert_license(self, key_hash, plan, redeem_by, notes, now, transfers=None, term_seconds=None) -> int:
+    def insert_license(self, key_hash, plan, redeem_by, notes, now, transfers=None, term_seconds=None,
+                       entitlements_json=None, plan_name=None) -> int:
         if transfers is None:
             transfers = 0 if plan == "week" or (term_seconds is not None and term_seconds <= 30 * 86400) else 1
         with self._lock:
             cur = self._db.execute(
-                "INSERT INTO licenses(key_hash,plan,status,redeem_by,created_at,notes,transfers_remaining,term_seconds) "
-                "VALUES(?,?,?,?,?,?,?,?)",
-                (key_hash, plan, "unused", redeem_by, now, notes, transfers, term_seconds))
+                "INSERT INTO licenses(key_hash,plan,status,redeem_by,created_at,notes,transfers_remaining,term_seconds,"
+                "entitlements_json,plan_name) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (key_hash, plan, "unused", redeem_by, now, notes, transfers, term_seconds, entitlements_json, plan_name))
             return cur.lastrowid
 
     def log(self, license_id, ts, event, machine_hash, ip, app_version, result):

@@ -25,18 +25,63 @@ MESSAGES = {
     "expired": "This license has expired.",
     "machine_mismatch": "This license is not active on this computer. Please activate again.",
     "no_transfers_left": "This license has no transfers left. Contact support to move it to another computer.",
+    "update_required": "Please update the app to activate a license.",
     "rate_limited": "Too many requests. Please wait a moment and try again.",
     "server_error": "Something went wrong on the license server. Please try again later.",
 }
 STATUS = {"bad_key_format": 400, "bad_request": 400, "bad_token": 400, "key_not_found": 404,
           "key_already_used": 403, "revoked": 403, "expired": 403, "machine_mismatch": 403,
-          "no_transfers_left": 403, "rate_limited": 429, "server_error": 500}
+          "no_transfers_left": 403, "update_required": 426, "rate_limited": 429, "server_error": 500}
 
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _PART = re.compile(r"^[a-z_]{1,16}$")
 USAGE_INTS = ("launches_since_last active_days_30 leads_total leads_added_since_last "
               "messages_sent_since_last messages_failed_since_last projects_count "
               "whatsapp_accounts email_accounts").split()
+
+
+LIMIT_KEYS = ("leads_per_day leads_per_month searches_per_day messages_per_day whatsapp_accounts "
+              "email_accounts projects").split()
+FEATURE_KEYS = "schedules rotation enrichment import export google_signin live_announcements campaigns".split()
+
+
+def default_entitlements() -> dict:
+    """docs/ENTITLEMENTS.md section 3: legacy keys are unlimited / everything on."""
+    return {"v": 1, "limits": {k: None for k in LIMIT_KEYS}, "features": {k: True for k in FEATURE_KEYS},
+            "policy": {"min_app_version": None, "offline_grace_days": None, "expiry_grace_days": 0}}
+
+
+def normalize_entitlements(raw) -> dict:
+    """Tolerant reader: bad or missing parts fall back to the defaults, numbers are clamped like the Worker does."""
+    out = default_entitlements()
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return out
+    if not isinstance(raw, dict):
+        return out
+    lim, feat, pol = raw.get("limits") or {}, raw.get("features") or {}, raw.get("policy") or {}
+    for k in LIMIT_KEYS:
+        v = lim.get(k, "missing") if isinstance(lim, dict) else "missing"
+        if v is None:
+            out["limits"][k] = None
+        elif isinstance(v, (int, float)) and not isinstance(v, bool):
+            out["limits"][k] = min(10**9, max(0, int(v)))
+    for k in FEATURE_KEYS:
+        if isinstance(feat, dict) and isinstance(feat.get(k), bool):
+            out["features"][k] = feat[k]
+    if isinstance(pol, dict):
+        v = pol.get("min_app_version")
+        if isinstance(v, str) and re.match(r"^\d{1,5}(\.\d{1,5}){0,3}$", v):
+            out["policy"]["min_app_version"] = v
+        v = pol.get("offline_grace_days")
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            out["policy"]["offline_grace_days"] = min(365, max(0, int(v)))
+        v = pol.get("expiry_grace_days")
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            out["policy"]["expiry_grace_days"] = min(3650, max(0, int(v)))
+    return out
 
 
 class ApiError(Exception):
@@ -108,8 +153,12 @@ class Service:
             lic = self.db.one("SELECT * FROM licenses WHERE id=?", (lic["id"],))
         return lic
 
+    def _ent(self, lic: dict) -> dict:
+        return normalize_entitlements(lic.get("entitlements_json"))
+
     def _token_expiry(self, lic: dict, now: int) -> int:
-        exp = now + int(self.s.grace_days * 86400)
+        grace = self._ent(lic)["policy"]["offline_grace_days"]
+        exp = now + int((self.s.grace_days if grace is None else grace) * 86400)
         if lic["plan"] == "custom" and lic["expires_at"] is not None:
             exp = min(exp, lic["expires_at"])  # offline grace never extends a custom license past its expiry
         return exp
@@ -117,11 +166,12 @@ class Service:
     def _token(self, lic: dict, now: int) -> str:
         payload = {
             "v": 1, "license_id": f"lic_{lic['id']}", "plan": lic["plan"],
+            "plan_name": lic.get("plan_name"), "ent": self._ent(lic),
             "machine_hash": lic["machine_hash"], "parts": json.loads(lic["machine_parts_json"] or "{}"),
             "issued_at": now, "token_expires_at": self._token_expiry(lic, now),
             "license_expires_at": lic["expires_at"], "features": list(self.s.features),
             "engine_key": __import__("base64").b64encode(self.s.engine_key).decode(),
-            "offline_grace_days": self.s.grace_days,
+            "offline_grace_days": self._ent(lic)["policy"]["offline_grace_days"] if self._ent(lic)["policy"]["offline_grace_days"] is not None else self.s.grace_days,
         }
         return tokens.sign_token(self.s.signing_key, payload)
 
@@ -149,11 +199,13 @@ class Service:
             return None
         return {"latest_version": r["latest_version"], "min_supported": r["min_supported"],
                 "download_url": r["download_url"], "notes": r["notes"],
-                "mandatory": bool(r["mandatory"]) or ver_tuple(app_version) < ver_tuple(r["min_supported"] or "0")}
+                "mandatory": bool(r["mandatory"]) or ver_tuple(app_version) < ver_tuple(r["min_supported"] or "0"),
+                "enforce_after": r.get("enforce_after")}
 
     def _ok(self, lic: dict, now: int, app_version: str) -> dict:
         return {"token": self._token(lic, now),
-                "license": {"plan": lic["plan"], "status": lic["status"],
+                "license": {"plan": lic["plan"], "plan_name": lic.get("plan_name"), "entitlements": self._ent(lic),
+                            "status": lic["status"],
                             "activated_at": lic["activated_at"], "expires_at": lic["expires_at"],
                             "transfers_remaining": lic["transfers_remaining"],
                             **({"term_seconds": lic["term_seconds"]} if lic["plan"] == "custom" else {})},
@@ -192,6 +244,11 @@ class Service:
         if lic["status"] == "unused" and allow_bind:
             if lic["redeem_by"] is not None and lic["redeem_by"] < now:
                 self._fail(ip, event, lic["id"], "expired", mh, ver)
+            if ver:  # NEW activations from an app older than the minimum are refused (never validate)
+                rel = self.db.one("SELECT min_supported FROM release WHERE id=1")
+                floor = [m for m in ((rel or {}).get("min_supported"), self._ent(lic)["policy"]["min_app_version"]) if m]
+                if any(ver_tuple(ver) < ver_tuple(m) for m in floor):
+                    self._fail(ip, event, lic["id"], "update_required", mh, ver)
             activated = lic["activated_at"] if lic["activated_at"] is not None else now
             if lic["activated_at"] is not None and lic["expires_at"] is not None and lic["expires_at"] <= now:
                 self.db.x("UPDATE licenses SET status='expired' WHERE id=?", (lic["id"],))
@@ -315,7 +372,8 @@ class Service:
         self.db.log(lid, self.now(), "admin_set_transfers", None, "admin", None, f"ok:{lic['transfers_remaining']}->{value}")
 
     def generate(self, count: int, plan: str, notes: str = "", redeem_by: int | None = None,
-                 transfers: int | None = None, term_seconds: int | None = None) -> list[tuple[int, str]]:
+                 transfers: int | None = None, term_seconds: int | None = None,
+                 entitlements: dict | None = None, plan_name: str | None = None) -> list[tuple[int, str]]:
         if plan not in TERM_SECONDS:
             raise ValueError("plan must be week|year|lifetime|custom")
         if plan == "custom":
@@ -326,13 +384,14 @@ class Service:
             term_seconds = None
         if transfers is not None and (not isinstance(transfers, int) or not 0 <= transfers <= 100):
             raise ValueError("transfers must be an integer 0-100")
+        ent_json = json.dumps(normalize_entitlements(entitlements), sort_keys=True) if entitlements is not None else None
         out = []
         for _ in range(count):
             while True:
                 k = keys.generate_key()
                 try:
                     lid = self.db.insert_license(keys.hash_key(k, self.s.hmac_secret), plan, redeem_by, notes, self.now(), transfers,
-                                              term_seconds)
+                                              term_seconds, ent_json, plan_name)
                     break
                 except Exception:  # hash collision: astronomically unlikely
                     continue
@@ -379,6 +438,11 @@ class Service:
                   [a.get(c) for c in cols])
 
     def set_release(self, r: dict):
-        self.db.x("INSERT OR REPLACE INTO release(id,latest_version,min_supported,download_url,notes,mandatory) "
-                  "VALUES(1,?,?,?,?,?)", (r.get("latest_version"), r.get("min_supported"), r.get("download_url"),
-                                          r.get("notes"), 1 if r.get("mandatory") else 0))
+        self.db.x("INSERT OR REPLACE INTO release(id,latest_version,min_supported,download_url,notes,mandatory,enforce_after) "
+                  "VALUES(1,?,?,?,?,?,?)", (r.get("latest_version"), r.get("min_supported"), r.get("download_url"),
+                                            r.get("notes"), 1 if r.get("mandatory") else 0, r.get("enforce_after")))
+
+    def set_entitlements(self, lid: int, ent: dict):
+        """Admin edit: applies at the next validate (the Worker also pushes a live refresh)."""
+        self.db.x("UPDATE licenses SET entitlements_json=? WHERE id=?",
+                  (json.dumps(normalize_entitlements(ent), sort_keys=True), lid))

@@ -1,3 +1,4 @@
+import { initExt } from "./ext.js";
 import {
   h, clear, fmtNum, fmtCompact, fmtDate, fmtDateTime, ago, inDays, planBadge, planText, termLabel, statusBadge, maskKey, PLAN_LABEL,
   toast, copyText, download, csvEscape, dialog, confirmDialog, lineChart, barChart, hbars, stackBar, icons,
@@ -73,6 +74,7 @@ function showLogin(error) {
 // -------------------------------------------------------------------- shell
 const NAV = [
   ["overview", "Overview", icons.overview], ["licenses", "Licenses", icons.licenses], ["devices", "Devices", icons.devices],
+  ["plans", "Plans", icons.plans], ["orders", "Orders", icons.orders], ["integrations", "Integrations", icons.plug],
   ["announcements", "Announcements", icons.announce], ["releases", "Releases", icons.releases], ["audit", "Audit log", icons.audit], ["settings", "Settings", icons.settings],
 ];
 let main;
@@ -219,7 +221,7 @@ async function viewLicenses() {
   const status = h("select", { class: "input", "aria-label": "Filter by status", style: { width: "auto" } }, ["", "unused", "active", "expired", "revoked"].map((v) => h("option", { value: v, selected: v === licState.status }, v ? "Status: " + v : "All statuses")));
   const plan = h("select", { class: "input", "aria-label": "Filter by plan", style: { width: "auto" } }, ["", "week", "year", "lifetime", "custom"].map((v) => h("option", { value: v, selected: v === licState.plan }, v ? "Plan: " + PLAN_LABEL[v] : "All plans")));
   main.append(pageHead("Licenses", "Every key you have generated. Raw keys are never stored, only their hashes.",
-    h("button", { class: "btn primary", onclick: () => generateDialog(reload) }, "+ Generate keys")));
+    h("button", { class: "btn primary", onclick: guard(() => generateDialog(reload)) }, "+ Generate keys")));
   main.append(h("div", { class: "row", style: { marginBottom: "14px" } }, searchBox, status, plan,
     licState.batch ? h("button", { class: "btn sm", onclick: () => { licState.batch = ""; reload(); } }, "Batch: " + licState.batch.slice(0, 14) + " ✕") : null));
   const days = h("input", { class: "input", type: "number", min: "0", value: "30", "aria-label": "Older than days", style: { width: "64px", padding: "3px 6px" } });
@@ -303,7 +305,9 @@ function rowActions(l, reload) {
 }
 
 // generate keys dialog + results
-function generateDialog(onDone) {
+async function generateDialog(onDone) {
+  let planList = [];
+  try { planList = (await api("GET", "/plans")).plans; } catch (e) { if (e.status === 401) return; }
   let planVal = "year";
   const seg = h("div", { class: "seg", role: "radiogroup", "aria-label": "Plan" }, [["week", "7 days"], ["year", "1 year"], ["lifetime", "Lifetime"], ["custom", "Custom…"]].map(([v, l]) =>
     h("button", { type: "button", class: v === planVal ? "on" : "", role: "radio", "aria-checked": v === planVal ? "true" : "false", onclick: (e) => { planVal = v; customRow.classList.toggle("hidden", v !== "custom"); updatePreview(); seg.querySelectorAll("button").forEach((b) => { b.classList.remove("on"); b.setAttribute("aria-checked", "false"); }); e.currentTarget.classList.add("on"); e.currentTarget.setAttribute("aria-checked", "true"); } }, l)));
@@ -329,8 +333,11 @@ function generateDialog(onDone) {
   const note = h("input", { class: "input", placeholder: "Optional internal note" });
   const email = h("input", { type: "checkbox" });
   const providerMode = config.email_mode === "resend";
+  const picker = ext.planPicker(planList, (p) => { termBlock.classList.toggle("hidden", !!p); customRow.classList.toggle("hidden", !!p || planVal !== "custom"); });
+  const termBlock = h("div", { class: "field" }, h("span", { class: "lbl" }, "Plan"), seg, h("span", { class: "hint" }, "The term starts when the customer first activates the key."));
   const body = h("div", null,
-    h("div", { class: "field" }, h("span", { class: "lbl" }, "Plan"), seg, h("span", { class: "hint" }, "The term starts when the customer first activates the key.")),
+    planList.length ? picker.el : null,
+    termBlock,
     customRow,
     h("div", { class: "form-grid" },
       h("div", { class: "field" }, h("label", null, "Quantity"), qty),
@@ -343,8 +350,11 @@ function generateDialog(onDone) {
   dialog({ title: "Generate license keys", subtitle: "Raw keys are shown once, right after creating them.", body, actions: [
     { label: "Cancel", onclick: (c) => c() },
     { label: "Generate", kind: "primary", onclick: guard(async (close) => {
-      const payload = { plan: planVal, email: email.checked };
-      if (planVal === "custom") {
+      const tpl = picker.plan();
+      const payload = tpl ? { plan_id: tpl.id, email: email.checked } : { plan: planVal, email: email.checked };
+      if (tpl) {
+        try { const ov = picker.overrides(); if (ov) payload.entitlements = ov; } catch (e) { toast(e.message, true); return; }
+      } else if (planVal === "custom") {
         const p = termProblem();
         if (p) { toast(p, true); return; }
         payload.term_seconds = customSeconds();
@@ -356,6 +366,7 @@ function generateDialog(onDone) {
       if (name.value.trim()) payload.customer_name = name.value.trim();
       if (note.value.trim()) payload.note = note.value.trim();
       const r = await api("POST", "/licenses/generate", payload);
+      if (tpl) { payload.plan = r.keys[0].plan; payload.term_seconds = r.keys[0].term_seconds; payload.plan_label = tpl.name; }
       close(); resultsDialog(r, payload); onDone && onDone();
     }) }] });
 }
@@ -388,7 +399,7 @@ function resultsDialog(r, req) {
     return wrap;
   };
   rows.forEach((k) => list.append(drawItem(k)));
-  dialog({ wide: true, title: `${rows.length} key${rows.length === 1 ? "" : "s"} generated`, subtitle: `${planText(req.plan, req.term_seconds)} - batch ${r.batch_id}`,
+  dialog({ wide: true, title: `${rows.length} key${rows.length === 1 ? "" : "s"} generated`, subtitle: `${req.plan_label ? req.plan_label + " - " + planText(req.plan, req.term_seconds) : planText(req.plan, req.term_seconds)} - batch ${r.batch_id}`,
     body: h("div", null, h("div", { class: "notice" }, "Copy or download these keys now. For security only their hashes are stored, so they cannot be shown again."), list),
     actions: [
       { label: "Copy all keys", onclick: () => copyText(rows.map((k) => k.key).join("\n"), rows.length + " keys copied") },
@@ -416,7 +427,7 @@ async function viewLicense(id) {
   const dev = d.device;
   const u = l.usage;
   body.append(h("div", { class: "grid-2" },
-    h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", null, "License"), h("div", { class: "row" }, planBadge(l.plan, l.term_seconds), statusBadge(l.status))),
+    h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", null, "License"), h("div", { class: "row" }, l.plan_name && h("span", { class: "badge plan" }, l.plan_name), planBadge(l.plan, l.term_seconds), statusBadge(l.status))),
       h("dl", { class: "kv" },
         h("dt", null, "Customer"), h("dd", null, l.customer_name || "-"), h("dt", null, "E-mail"), h("dd", null, l.customer_email || "-"),
         h("dt", null, "Note"), h("dd", null, l.notes || "-"), h("dt", null, "Created"), h("dd", null, fmtDateTime(l.created_at)),
@@ -433,6 +444,7 @@ async function viewLicense(id) {
         h("dt", null, "OS"), h("dd", null, dev.os || "-"), h("dt", null, "Country"), h("dd", null, dev.country || "-"),
         h("dt", null, "Shares stats"), h("dd", null, l.stats_opt_in ? "yes" : "no"))
         : h("div", { class: "muted" }, "No computer is bound to this key."))));
+  body.append(ext.entitlementsPanel(l, refresh));
   const daily = d.usage_daily;
   const days = lastDays(60);
   const byDay = Object.fromEntries(daily.map((x) => [x.day, x]));
@@ -644,6 +656,7 @@ async function viewReleases() {
     latest: h("input", { class: "input", value: c.latest_version || "", placeholder: "1.3.0" }), min: h("input", { class: "input", value: c.min_supported || "", placeholder: "1.1.0" }),
     url: h("input", { class: "input", value: c.download_url || "", placeholder: "https://..." }), notes: h("textarea", { class: "input", rows: 5, placeholder: "What changed?" }),
     mandatory: h("input", { type: "checkbox", checked: !!c.mandatory }),
+    enforce: h("input", { class: "input", type: "datetime-local", value: toLocalInput(c.enforce_after), "aria-label": "Require update after" }),
   };
   f.notes.value = c.notes || "";
   const preview = h("div", { class: "preview-frame" });
@@ -654,14 +667,15 @@ async function viewReleases() {
   Object.values(f).forEach((el) => { el.addEventListener("input", draw); el.addEventListener("change", draw); }); draw();
   main.append(h("div", { class: "grid-2" },
     h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", null, "Current release manifest")),
-      h("div", { class: "form-grid" }, h("div", { class: "field" }, h("label", null, "Latest version"), f.latest), h("div", { class: "field" }, h("label", null, "Minimum supported"), f.min, h("span", { class: "hint" }, "Older apps are told the update is mandatory."))),
+      h("div", { class: "form-grid" }, h("div", { class: "field" }, h("label", null, "Latest version"), f.latest), h("div", { class: "field" }, h("label", null, "Block versions below"), f.min, h("span", { class: "hint" }, "Apps older than this are blocked and must update now."))),
       h("div", { class: "field" }, h("label", null, "Download URL"), f.url), h("div", { class: "field" }, h("label", null, "Release notes"), f.notes),
-      h("label", { class: "check", style: { marginBottom: "14px" } }, f.mandatory, "Mandatory for everyone (force update)"),
-      h("button", { class: "btn primary", onclick: guard(async () => { await api("PUT", "/releases", { latest_version: f.latest.value, min_supported: f.min.value || null, download_url: f.url.value || null, notes: f.notes.value || null, mandatory: f.mandatory.checked }); toast("Release manifest published"); clear(main); viewReleases(); }) }, "Publish manifest")),
-    h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", null, "Preview")), preview)));
+      h("label", { class: "check", style: { marginBottom: "10px" } }, f.mandatory, "Mandatory update (apps older than the latest version must update)"),
+      h("div", { class: "field" }, h("label", null, "Require update after"), f.enforce, h("span", { class: "hint" }, "Before this time users see a warning with a countdown; after it the app is blocked. Empty = blocked immediately when mandatory.")),
+      h("button", { class: "btn primary", onclick: guard(async () => { await api("PUT", "/releases", { latest_version: f.latest.value, min_supported: f.min.value || null, download_url: f.url.value || null, notes: f.notes.value || null, mandatory: f.mandatory.checked, enforce_after: fromLocalInput(f.enforce.value) }); toast("Release manifest published"); clear(main); viewReleases(); }) }, "Publish manifest")),
+    h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", null, "What users see")), ext.enforcePreview(f), preview)));
   main.append(h("div", { class: "panel", style: { marginTop: "16px" } }, h("div", { class: "panel-head" }, h("h2", null, "History")),
     table([{ label: "Published", render: (r) => fmtDateTime(r.created_at) }, { label: "Latest", render: (r) => r.latest_version }, { label: "Min supported", render: (r) => r.min_supported || "-" },
-      { label: "Mandatory", render: (r) => (r.mandatory ? "yes" : "no") }, { label: "Notes", wrap: true, render: (r) => (r.notes || "").slice(0, 80) }], d.history, { empty: "No manifest published yet." })));
+      { label: "Mandatory", render: (r) => (r.mandatory ? "yes" : "no") }, { label: "Require update after", render: (r) => (r.enforce_after ? fmtDateTime(r.enforce_after) : "-") }, { label: "Notes", wrap: true, render: (r) => (r.notes || "").slice(0, 80) }], d.history, { empty: "No manifest published yet." })));
 }
 
 // --------------------------------------------------------------------- audit
@@ -723,7 +737,8 @@ function revealToken(newToken) {
 }
 
 // -------------------------------------------------------------------- router
-const VIEWS = { settings: viewSettings, overview: viewOverview, licenses: viewLicenses, devices: viewDevices, announcements: viewAnnouncements, releases: viewReleases, audit: viewAudit };
+const ext = initExt({ api, guard, main: () => main, config: () => config, table, pageHead, loading });
+const VIEWS = { plans: ext.viewPlans, orders: ext.viewOrders, integrations: ext.viewIntegrations, settings: viewSettings, overview: viewOverview, licenses: viewLicenses, devices: viewDevices, announcements: viewAnnouncements, releases: viewReleases, audit: viewAudit };
 let renderSeq = 0;
 async function route() {
   if (!token || !main) return;

@@ -11,7 +11,7 @@ import { hit } from "./ratelimit";
 import type { LicenseRow } from "./types";
 import { json, newId, randomHex } from "./util";
 
-const PLAN_ID_RE = /^plan_[0-9a-z]{4,16}$/;
+const PLAN_ID_RE = /^plan_[0-9a-z]{2,16}$/;
 const LIC_ID_RE = /^lic_[0-9a-f]{12}$/;
 const ORD_ID_RE = /^ord_[0-9a-f]{12}$/;
 const BULK_CAP = 500;
