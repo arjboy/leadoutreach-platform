@@ -10,6 +10,8 @@ from urllib.parse import unquote, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 
+from . import netguard
+
 USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
 CONTACT_PATHS = ("", "/contact", "/contact-us")
@@ -98,8 +100,8 @@ def _normalize_site(url: str) -> str:
 
 
 def _make_session():
-    import requests
-    s = requests.Session()
+    """A session that can only reach public internet hosts (SSRF guard: see services/netguard.py)."""
+    s = netguard.make_session()
     s.headers.update({"User-Agent": USER_AGENT, "Accept-Language": "en-US,en;q=0.9"})
     return s
 
@@ -108,7 +110,7 @@ def _load_robots(session, base: str, timeout: float):
     """Return a callable url->bool. Fetch failures / missing robots.txt mean allowed; 401/403 mean disallowed."""
     rp = robotparser.RobotFileParser()
     try:
-        r = session.get(urljoin(base, "/robots.txt"), timeout=timeout)
+        r = netguard.safe_get(session, urljoin(base, "/robots.txt"), timeout=timeout)
         if r.status_code in (401, 403):
             return lambda url: False
         if r.status_code >= 400:
@@ -123,6 +125,10 @@ def _fetch_pages(website_url: str, timeout: float, session) -> list[str]:
     site = _normalize_site(website_url)
     if not site:
         return []
+    try:
+        netguard.check_url(site)          # scraped/imported URLs are untrusted: no localhost, private IPs, odd schemes
+    except netguard.UnsafeURL:
+        return []
     session = session or _make_session()
     parts = urlsplit(site)
     base = f"{parts.scheme}://{parts.netloc}"
@@ -133,7 +139,7 @@ def _fetch_pages(website_url: str, timeout: float, session) -> list[str]:
         try:
             if not allowed(url):
                 continue
-            r = session.get(url, timeout=timeout, headers={"User-Agent": USER_AGENT})
+            r = netguard.safe_get(session, url, timeout=timeout, headers={"User-Agent": USER_AGENT})
             if r.status_code == 200 and "html" in (r.headers.get("content-type", "text/html").lower()):
                 pages.append(r.text)
         except Exception:

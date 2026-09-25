@@ -1,5 +1,6 @@
 import csv
 import json
+import re
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
@@ -22,14 +23,30 @@ def _rows(rows: Iterable[Mapping[str, Any]] | None, repo: Repo | None, filters: 
     return repo.iter_leads(filters)
 
 
+_FORMULA_LEAD = ("=", "+", "-", "@", chr(9), chr(13), chr(10))
+_NUMBER_LIKE = re.compile(r"^[+-]?[\d\s().-]+$")      # "+91 98200 07919", "-12.5": inert even if a spreadsheet parses them
+
+
+def safe_cell(v: Any) -> Any:
+    """Neutralise spreadsheet formula injection (CSV injection): a text cell that starts with = + - @ TAB CR LF (after
+    any leading whitespace) gets a leading apostrophe so Excel/Sheets/LibreOffice show it as text and never run it.
+    Pure phone-number/number-looking values and non-strings are left alone."""
+    if not isinstance(v, str) or not v:
+        return v
+    head = v.lstrip(" ")
+    if head and head[0] in _FORMULA_LEAD and not _NUMBER_LIKE.match(head):
+        return "'" + v
+    return v
+
+
 def _cell(r: Mapping[str, Any], col: str) -> Any:
     """Row value for an export column; 'project' comes from the joined project_name (blank if the row lacks it)."""
     if col == "project":
         try:
-            return r["project_name"] or ""
+            return safe_cell(r["project_name"] or "")
         except (KeyError, IndexError):
             return ""
-    return "" if r[col] is None else r[col]
+    return "" if r[col] is None else safe_cell(r[col])
 
 
 def export_csv(path: str | Path, rows: Iterable[Mapping[str, Any]] | None = None, repo: Repo | None = None,
@@ -53,7 +70,7 @@ def export_xlsx(path: str | Path, rows: Iterable[Mapping[str, Any]] | None = Non
     ws.append(list(EXPORT_COLUMNS))
     n = 0
     for r in _rows(rows, repo, filters, project_id):
-        ws.append([_cell(r, c) if c == "project" else r[c] for c in EXPORT_COLUMNS])
+        ws.append([_cell(r, c) for c in EXPORT_COLUMNS])
         n += 1
     wb.save(path)
     return n

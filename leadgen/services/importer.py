@@ -21,6 +21,33 @@ ALIASES: dict[str, tuple[str, ...]] = {
 }
 _LOOKUP = {alias: field for field, names in ALIASES.items() for alias in names}
 
+# Resource limits for untrusted files (a hostile or accidentally huge CSV/XLSX must not hang or exhaust the app).
+MAX_CSV_BYTES = 50 * 1024 * 1024
+MAX_XLSX_BYTES = 30 * 1024 * 1024
+MAX_XLSX_UNCOMPRESSED = 300 * 1024 * 1024     # sum of all parts once inflated (zip-bomb guard)
+MAX_XLSX_PARTS = 2000
+MAX_ROWS = 200_000
+MAX_CELL_CHARS = 2000
+_CTRL = re.compile("[" + "".join(chr(c) for c in (*range(0, 9), 11, 12, *range(14, 32), 127)) + "]")
+
+
+class ImportLimitError(ValueError):
+    """The file is too large / too complex to import safely. The message is user-readable."""
+
+
+def _clean(v: Any) -> Any:
+    """Strings: drop control characters and cap the length. Other types pass through."""
+    if isinstance(v, str):
+        return _CTRL.sub("", v)[:MAX_CELL_CHARS]
+    return v
+
+
+def _check_size(path: Path, limit: int, what: str) -> None:
+    size = path.stat().st_size
+    if size > limit:
+        raise ImportLimitError(f"That {what} file is too large ({size // (1024 * 1024)} MB; the limit is "
+                               f"{limit // (1024 * 1024)} MB). Split it into smaller files.")
+
 
 def _to_float(v: Any) -> float | None:
     if v is None or str(v).strip() == "":
@@ -43,7 +70,7 @@ def _map_row(raw: dict[str, Any]) -> dict[str, Any]:
     for key, val in raw.items():
         field = _LOOKUP.get(str(key or "").strip().lower())
         if field and field not in out and val not in (None, ""):
-            out[field] = val
+            out[field] = _clean(val)
     return out
 
 
@@ -51,7 +78,9 @@ def _import_rows(rows: Iterable[dict[str, Any]], repo: Repo, default_cc: str, so
                  project_id: int | None = None) -> dict[str, int]:
     counts = {"added": 0, "duplicate": 0, "invalid": 0}
     with repo.db.transaction():
-        for raw in rows:
+        for n_rows, raw in enumerate(rows, 1):
+            if n_rows > MAX_ROWS:
+                raise ImportLimitError(f"That file has more than {MAX_ROWS:,} rows. Split it into smaller files.")
             m = _map_row(raw)
             name = str(m.get("name", "")).strip()
             phone_raw = str(m.get("phone", "")).strip()
@@ -73,8 +102,12 @@ def _import_rows(rows: Iterable[dict[str, Any]], repo: Repo, default_cc: str, so
 
 
 def _read_csv(path: Path) -> Iterator[dict[str, Any]]:
+    _check_size(path, MAX_CSV_BYTES, "CSV")
     with open(path, newline="", encoding="utf-8-sig") as fh:
-        yield from csv.DictReader(fh)
+        try:
+            yield from csv.DictReader(fh)
+        except csv.Error as e:
+            raise ImportLimitError(f"That CSV file could not be read safely ({e}).") from e
 
 
 def import_csv(path: str | Path, repo: Repo, default_cc: str = "91", project_id: int | None = None) -> dict[str, int]:
@@ -82,8 +115,19 @@ def import_csv(path: str | Path, repo: Repo, default_cc: str = "91", project_id:
 
 
 def import_xlsx(path: str | Path, repo: Repo, default_cc: str = "91", project_id: int | None = None) -> dict[str, int]:
+    import zipfile
+
     from openpyxl import load_workbook
 
+    p = Path(path)
+    _check_size(p, MAX_XLSX_BYTES, "Excel")
+    try:
+        with zipfile.ZipFile(p) as z:
+            infos = z.infolist()
+            if len(infos) > MAX_XLSX_PARTS or sum(i.file_size for i in infos) > MAX_XLSX_UNCOMPRESSED:
+                raise ImportLimitError("That Excel file expands to an unsafe size and was not opened.")
+    except zipfile.BadZipFile as e:
+        raise ImportLimitError("That is not a valid .xlsx file.") from e
     wb = load_workbook(path, read_only=True, data_only=True)
     try:
         it = wb.active.iter_rows(values_only=True)
