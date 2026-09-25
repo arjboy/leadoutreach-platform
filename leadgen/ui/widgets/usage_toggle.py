@@ -37,5 +37,15 @@ class UsageSharingToggle(QWidget):
         self.help.hide()
         lay.addWidget(self.help)
 
+        ctx.settingsChanged.connect(self._sync)      # several copies of this switch stay in step (one setting)
+
+    def _sync(self, key: str) -> None:
+        if key == usage_setting.SETTING_KEY:
+            on = usage_setting.is_enabled(self.ctx.repo)
+            if self.box.isChecked() != on:
+                self.box.blockSignals(True)
+                self.box.setChecked(on)
+                self.box.blockSignals(False)
+
     def _changed(self, on: bool) -> None:
         self.ctx.set_setting(usage_setting.SETTING_KEY, "1" if on else "0")

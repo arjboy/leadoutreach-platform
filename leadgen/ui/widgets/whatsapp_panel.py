@@ -232,7 +232,7 @@ class WhatsAppPanel(QWidget):
         self.version_box.setProperty("notice", "warning")
         vl = QHBoxLayout(self.version_box)
         vl.setContentsMargins(12, 10, 12, 10)
-        self.version_text = label("WhatsApp did not accept the WhatsApp Web version number built into LeadGen. "
+        self.version_text = label("WhatsApp did not accept the WhatsApp Web version number built into LeadOutreach. "
                                   "Allow ONE lookup of the current number on GitHub (raw.githubusercontent.com) "
                                   "and retry?", wrap=True)
         self.btn_version = button("Look up and retry", variant="primary", size="sm")
@@ -316,9 +316,9 @@ class WhatsAppPanel(QWidget):
         typing_row.addWidget(self.typing)
         typing_row.addStretch(1)
         self.accounts_card.add(typing_row)
-        self.version_auto = QCheckBox("If WhatsApp rejects LeadGen's built-in version number, look it up on GitHub "
+        self.version_auto = QCheckBox("If WhatsApp rejects LeadOutreach's built-in version number, look it up on GitHub "
                                       "automatically (off = ask me first)")
-        self.version_auto.setToolTip("LeadGen never contacts GitHub by itself. Only when this is on, or when you "
+        self.version_auto.setToolTip("LeadOutreach never contacts GitHub by itself. Only when this is on, or when you "
                                      "press 'Look up and retry', one request goes to raw.githubusercontent.com.")
         self.accounts_card.add(self.version_auto)
         self.accounts_card.add(label("Natural is safer for bulk sending: WhatsApp sees a human-like pause before each "
@@ -330,7 +330,7 @@ class WhatsAppPanel(QWidget):
         row = QHBoxLayout()
         self.test_phone = QLineEdit()
         self.test_phone.setPlaceholderText("Number with country code, e.g. 91 98123 45678")
-        self.test_text = QLineEdit("Test message from LeadGen")
+        self.test_text = QLineEdit("Test message from LeadOutreach")
         self.btn_test = button("Send test", variant="primary")
         self.btn_cancel = button("Cancel")
         self.btn_cancel.setVisible(False)
@@ -522,7 +522,7 @@ class WhatsAppPanel(QWidget):
     def _logout(self, aid: int) -> None:
         a = self.session.account(aid)
         who = a["label"] if a else "this account"
-        if ConfirmDialog.ask(self, f"Log out {who}?", "This unlinks the number from LeadGen and deletes its saved "
+        if ConfirmDialog.ask(self, f"Log out {who}?", "This unlinks the number from LeadOutreach and deletes its saved "
                              "login from this computer. You can also remove the device under Linked devices on your "
                              "phone. Other accounts are not affected.", "Log out", danger=True):
             self.session.logout_account(aid)

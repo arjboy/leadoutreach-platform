@@ -60,7 +60,16 @@ def store_response_extras(store: LicenseStore, data: dict, now: float) -> None:
     if rel is not None:
         rel["download_url"] = _web_url(rel["download_url"])
         rel["notes"] = _text(rel["notes"], 8000)
-    store.update_meta(announcements=anns, release=rel, server_time=data.get("server_time"), fetched_at=now)
+    extra = {}
+    lic = data.get("license")
+    if isinstance(lic, dict):                       # shown in Settings > License; ints only, nothing else is kept
+        for src, dst in (("activated_at", "activated_at"), ("transfers_remaining", "transfers_remaining")):
+            v = lic.get(src)
+            if isinstance(v, int) and not isinstance(v, bool) and v >= 0:
+                extra[dst] = v
+    if isinstance(data.get("transfers_remaining"), int) and not isinstance(data.get("transfers_remaining"), bool):
+        extra["transfers_remaining"] = max(0, data["transfers_remaining"])
+    store.update_meta(announcements=anns, release=rel, server_time=data.get("server_time"), fetched_at=now, **extra)
 
 
 def get_announcements(store: LicenseStore, app_version: str, plan: str | None = None,

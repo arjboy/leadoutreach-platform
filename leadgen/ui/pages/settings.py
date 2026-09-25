@@ -78,7 +78,7 @@ class Section(QWidget):
 
 class GeneralSection(Section):
     def __init__(self, ctx) -> None:
-        super().__init__("General", "How LeadGen addresses you and formats phone numbers.")
+        super().__init__("General", "How LeadOutreach addresses you and formats phone numbers.")
         self.ctx = ctx
         card = Card(padding=20, spacing=8)
         self.name = QLineEdit(ctx.setting("user_name", "") or "")
@@ -111,7 +111,7 @@ class GeneralSection(Section):
                         self.hist))
         card.add(divider())
         from ..widgets.background_toggles import BackgroundToggles
-        card.add(_field("Background", "Schedules only run while LeadGen is open. Both options are off until you "
+        card.add(_field("Background", "Schedules only run while LeadOutreach is open. Both options are off until you "
                         "switch them on.", BackgroundToggles(ctx)))
         card.add(divider())
         from ..widgets.usage_toggle import UsageSharingToggle
@@ -312,7 +312,7 @@ class ComplianceSection(Section):
 
 class DataSection(Section):
     def __init__(self, ctx) -> None:
-        super().__init__("Data", "Everything LeadGen stores lives in one folder next to the app. Copy that folder "
+        super().__init__("Data", "Everything LeadOutreach stores lives in one folder next to the app. Copy that folder "
                          "to move your workspace to another PC.")
         self.ctx = ctx
         card = Card(padding=20, spacing=8)
@@ -351,7 +351,7 @@ class DataSection(Section):
 
     def restore_dialog(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Choose a backup", str(paths.backups_dir()),
-                                              "LeadGen backup (*.db)")
+                                              "LeadOutreach backup (*.db)")
         if not path:
             return
         if not ConfirmDialog.ask(self, "Restore this backup?", f"Your current data is replaced with "
@@ -422,11 +422,10 @@ class AboutSection(Section):
         super().__init__("About")
         card = Card(padding=20, spacing=10)
         row = QHBoxLayout()
-        from ..widgets.sidebar import LogoMark
-        row.addWidget(LogoMark(40))
+        from ..widgets.sidebar import Wordmark
         col = QVBoxLayout()
-        col.setSpacing(0)
-        col.addWidget(label(branding.APP_NAME, "h2"))
+        col.setSpacing(4)
+        col.addWidget(Wordmark(34))
         col.addWidget(label(f"Version {__version__}", "small"))
         row.addLayout(col, 1)
         card.add(row)
@@ -457,11 +456,17 @@ class _Placeholder(Section):
         self.finish()
 
 
+def _license_factory(ctx):
+    from .settings_license import LicenseSection
+    return LicenseSection(ctx)
+
+
 def _register_core() -> None:
     reg = registry.register_settings_section
     reg("general", "General", "sliders", GeneralSection, 10)
     reg("scoring", "Scoring", "flame", ScoringSection, 20)
     reg("compliance", "Compliance", "shield", ComplianceSection, 30)
+    reg("license", "License", "lock", _license_factory, 55)
     reg("data", "Data", "database", DataSection, 60)
     if os.environ.get("LEADGEN_DEV") == "1":
         reg("advanced", "Advanced", "terminal", AdvancedSection, 90)

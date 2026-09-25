@@ -78,9 +78,9 @@ def seed(repo, big: bool = True) -> dict:
     from ..services import outreach
 
     repo.set_setting("first_run_done", "1")
-    repo.set_setting("user_name", "Arth Sharma")
-    repo.set_setting("my_name", "Arth")
-    repo.set_setting("my_signature", "Arth Sharma, Brightside Studio")
+    repo.set_setting("user_name", "Alex Morgan")
+    repo.set_setting("my_name", "Alex")
+    repo.set_setting("my_signature", "Alex Morgan, Brightside Studio")
     repo.set_setting("whatsapp.notice_ack", "1")
     pa = repo.create_project("Pune dentists", client="Smile Co")
     pb = repo.create_project("Jaipur salons")
@@ -143,7 +143,7 @@ def seed(repo, big: bool = True) -> dict:
 def add_smtp_account(repo, email: str = "arth@brightside.studio") -> None:
     from ..services import email_auth
     acc = email_auth.Account(id=email_auth.account_id("smtp", email), provider="smtp", email=email,
-                             display_name="Arth Sharma", smtp_host="smtp.gmail.com", smtp_port=465,
+                             display_name="Alex Morgan", smtp_host="smtp.gmail.com", smtp_port=465,
                              smtp_security="ssl", smtp_username=email)
     email_auth._save(repo, [acc])
     repo.set_setting("email_default_account", acc.id)
@@ -206,7 +206,7 @@ def run(out_dir: str, only: str | None = None) -> list[Path]:
     info = seed(repo)
     empty = Repo(base / "empty.db")
     empty.set_setting("first_run_done", "1")
-    empty.set_setting("user_name", "Arth Sharma")
+    empty.set_setting("user_name", "Alex Morgan")
     empty.set_setting("whatsapp.notice_ack", "1")
     try:
         for mode in ("dark", "light"):
@@ -359,7 +359,7 @@ def run_settings_connected(out_dir: str, only: str | None = None) -> list[Path]:
     os.environ["LEADGEN_DATA_DIR"] = str(base / "data")
     repo = Repo(base / "wa.db")
     repo.set_setting("first_run_done", "1")
-    repo.set_setting("user_name", "Arth Sharma")
+    repo.set_setting("user_name", "Alex Morgan")
     bridge = FakeBridge()
     a1 = repo.add_wa_account("Sales phone")
     a2 = repo.add_wa_account("Backup number")

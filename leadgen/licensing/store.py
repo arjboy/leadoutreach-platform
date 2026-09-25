@@ -161,7 +161,8 @@ class LicenseStore:
 
     # Cached, license-related metadata only. Never touches user leads/data (those live elsewhere).
     LICENSE_META_KEYS = ("announcements", "release", "dismissed", "server_time", "fetched_at",
-                         "last_heartbeat", "launches_since_last", "launch_days")
+                         "last_heartbeat", "launches_since_last", "launch_days", "activated_at",
+                         "transfers_remaining")
 
     def clear_all(self) -> None:
         """Remove the stored license/token and cached announcements, release info and dismissals.

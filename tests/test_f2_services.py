@@ -81,10 +81,10 @@ def test_plan_enqueue_matches_real_enqueue(repo):
 
 
 def test_plan_preview_merges_first_three(repo):
-    repo.set_setting("my_name", "Arth")
+    repo.set_setting("my_name", "Alex")
     ids = [mk(repo, i, name=f"Biz {i}") for i in range(10)]
     plan = queue_view.plan_enqueue(repo, ids, "whatsapp", body="Hi {name}, {my_name}")
-    assert [p["body"] for p in plan["preview"]] == ["Hi Biz 0, Arth", "Hi Biz 1, Arth", "Hi Biz 2, Arth"]
+    assert [p["body"] for p in plan["preview"]] == ["Hi Biz 0, Alex", "Hi Biz 1, Alex", "Hi Biz 2, Alex"]
     assert plan["counts"]["queued"] == 10
 
 

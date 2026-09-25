@@ -162,7 +162,7 @@ def test_app_build_wires_runtime_and_queue_hook(qapp, repo, monkeypatch):
 # enqueue dialog
 # ---------------------------------------------------------------------------
 def test_enqueue_dialog_skip_counts_preview_and_enqueue(ctx, repo):
-    repo.set_setting("my_name", "Arth")
+    repo.set_setting("my_name", "Alex")
     pid = repo.create_project("Alpha")
     ok = mk_leads(repo, 4, pid)
     nophone = repo.upsert_lead({"name": "NoPhone", "email": "np@x.com"}, project_id=pid)[0]
@@ -181,7 +181,7 @@ def test_enqueue_dialog_skip_counts_preview_and_enqueue(ctx, repo):
     assert (c["queued"], c["no_phone"], c["suppressed"], c["duplicate"], c["total"]) == (4, 1, 1, 1, 7)
     assert dlg.template.currentData() == tpl
     assert len(dlg.plan["preview"]) == 3
-    assert dlg.plan["preview"][0]["body"] == "Hi Biz, Arth here about Pune".replace("Biz", "Biz")
+    assert dlg.plan["preview"][0]["body"] == "Hi Biz, Alex here about Pune".replace("Biz", "Biz")
     texts = [dlg.skips.itemAt(i).widget().text() for i in range(dlg.skips.count())]
     assert any("do-not-contact" in t and t.startswith("1 ") for t in texts)
     assert any("no phone" in t for t in texts) and any("already queued" in t for t in texts)
@@ -204,7 +204,7 @@ def test_enqueue_dialog_skip_counts_preview_and_enqueue(ctx, repo):
         [("Cafe push", "whatsapp", pid, "active")]
     assert repo.queue_counts("whatsapp", campaign_id=camps[0]["id"]) == {"pending": 4}
     item = repo.list_queue("whatsapp", campaign_id=camps[0]["id"])[0]
-    assert item["body"] == "Hi Biz, Arth here about Pune" or item["body"].startswith("Hi Biz")
+    assert item["body"] == "Hi Biz, Alex here about Pune" or item["body"].startswith("Hi Biz")
 
 
 def test_enqueue_dialog_requires_a_body_and_custom_message(ctx, repo):
@@ -518,7 +518,7 @@ def test_whatsapp_risk_notice_reuses_panel_wording_and_ack(ctx):
 
 def test_template_editor_preview_merge_counter_and_crud(ctx, repo):
     from leadgen.ui.widgets.template_editor import TemplatesPanel, counter_text
-    repo.set_setting("my_name", "Arth")
+    repo.set_setting("my_name", "Alex")
     pid = repo.create_project("P")
     repo.upsert_lead({"name": "Sunrise Dental", "phone": "9812345678", "city": "Pune", "niche": "dentist",
                       "email": "s@d.in"}, project_id=pid)
@@ -528,7 +528,7 @@ def test_template_editor_preview_merge_counter_and_crud(ctx, repo):
     tp.new_template()
     assert tp.list.count() == 1 and not tp.editor_wrap.isHidden()
     tp.body.setPlainText("Hi {first_name} at {name} ({city}, {niche}) - {my_name}. {unknown} {")
-    assert tp.bubble.text.text() == "Hi Sunrise at Sunrise Dental (Pune, dentist) - Arth. {unknown} {"
+    assert tp.bubble.text.text() == "Hi Sunrise at Sunrise Dental (Pune, dentist) - Alex. {unknown} {"
     assert tp.counter.text().startswith("60 characters") or "characters" in tp.counter.text()
     assert counter_text("a b", "whatsapp") == "3 characters · 2 words"
     from PySide6.QtGui import QTextCursor
@@ -687,7 +687,7 @@ def test_e2e_email_through_ui_controller_runner_sender_and_local_smtp(ctx, repo,
     """Queue via the real enqueue dialog -> real controller/runner thread -> real EmailSender -> local SMTP server."""
     from .test_email_auth import add
     add(smtp_server, repo)                                        # real SMTP login test against the fake server
-    repo.set_setting("my_name", "Arth")
+    repo.set_setting("my_name", "Alex")
     pid = repo.create_project("Mail")
     repo.set_active_project_id(pid)
     ids = mk_leads(repo, 3, pid)
@@ -718,7 +718,7 @@ def test_e2e_email_through_ui_controller_runner_sender_and_local_smtp(ctx, repo,
     body = emaillib.message_from_bytes(msgs[0].content, policy=email.policy.default)
     assert body["Subject"].startswith("Hi Biz") and "List-Unsubscribe" in body
     text = body.get_body(("plain",)).get_content()
-    assert "from Arth about Biz" in text and "unsubscribe" in text.lower()
+    assert "from Alex about Biz" in text and "unsubscribe" in text.lower()
     assert repo.queue_counts("email") == {"sent": 3}
     assert all(repo.get_lead(i)["pipeline"] == "Contacted" for i in ids)
     assert [a["kind"] for a in repo.get_activity(ids[0])][0] == "email_sent"

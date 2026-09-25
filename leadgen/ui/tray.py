@@ -1,6 +1,6 @@
 """Opt-in 'Keep running in system tray' + desktop notifications for problems.
 
-Off by default. When the user turns it on, closing the window hides LeadGen to the tray so schedules keep running;
+Off by default. When the user turns it on, closing the window hides LeadOutreach to the tray so schedules keep running;
 "Quit" in the tray menu really exits. When it is off, a problem notification still pops up (a tray icon appears only for
 that message and disappears again).
 """
@@ -69,7 +69,7 @@ class TrayController(QObject):
             menu = QMenu()
             act_open = QAction(f"Open {branding.APP_NAME}", menu)
             act_open.triggered.connect(self.show_window)
-            act_quit = QAction("Quit LeadGen (stops schedules)", menu)
+            act_quit = QAction("Quit LeadOutreach (stops schedules)", menu)
             act_quit.triggered.connect(self.quit)
             menu.addAction(act_open)
             menu.addSeparator()
@@ -95,8 +95,8 @@ class TrayController(QObject):
     def hidden_to_tray(self) -> None:
         if not self._told and self.icon is not None:
             self._told = True
-            self.icon.showMessage("LeadGen is still running", "Scheduled sending continues in the background. "
-                                  "Use the tray icon to open or quit LeadGen.",
+            self.icon.showMessage("LeadOutreach is still running", "Scheduled sending continues in the background. "
+                                  "Use the tray icon to open or quit LeadOutreach.",
                                   QSystemTrayIcon.MessageIcon.Information, 6000)
 
     def show_window(self) -> None:

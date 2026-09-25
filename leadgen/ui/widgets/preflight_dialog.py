@@ -52,7 +52,7 @@ class PreflightDialog(StyledDialog):
                  parent: QWidget | None = None, limits: Any = None) -> None:
         super().__init__(parent or getattr(ctx, "window", None),
                          "Resume sending?" if resume else "Ready to send?",
-                         f"Check this before LeadGen starts messaging real people on {CHANNEL_NAME[channel]}. "
+                         f"Check this before LeadOutreach starts messaging real people on {CHANNEL_NAME[channel]}. "
                          "Nothing is sent until you press Start.", "send", width=720)
         self.ctx, self.channel = ctx, channel
         self.rt = runtime.of(ctx)
@@ -201,7 +201,7 @@ class PreflightDialog(StyledDialog):
                                  "limit." if len(self.selected_accounts()) > 1 else "")
         self.rotate_note.setVisible(bool(self.rotate_note.text()))
         if pf.planned:
-            self.summary.setText(f"LeadGen will send {pf.planned:,} message{'s' if pf.planned != 1 else ''} · "
+            self.summary.setText(f"LeadOutreach will send {pf.planned:,} message{'s' if pf.planned != 1 else ''} · "
                                  f"about {pf.duration_text()}"
                                  + (" (starts after quiet hours)" if pf.quiet_now else ""))
         else:

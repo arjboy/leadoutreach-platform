@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QFontMetrics, QPainter, QPainterPath
-from PySide6.QtWidgets import QHBoxLayout, QPushButton, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtGui import QFontMetrics, QPainter, QPixmap
+from PySide6.QtWidgets import QBoxLayout, QHBoxLayout, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from ... import branding
 from .. import icons, theme
@@ -14,20 +14,44 @@ COLLAPSED_W = 64
 
 
 class LogoMark(QWidget):
+    """The app icon (leadgen/resources/brand/icon.png), scaled crisply."""
     def __init__(self, size: int = 28, parent=None) -> None:
         super().__init__(parent)
         self.setFixedSize(size, size)
+        self._pm = QPixmap(branding.brand_file("icon.png"))
+
+    def paintEvent(self, _e) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHints(QPainter.RenderHint.SmoothPixmapTransform | QPainter.RenderHint.Antialiasing)
+        dpr = self.devicePixelRatioF()
+        pm = self._pm.scaled(int(self.width() * dpr), int(self.height() * dpr), Qt.AspectRatioMode.KeepAspectRatio,
+                             Qt.TransformationMode.SmoothTransformation)
+        pm.setDevicePixelRatio(dpr)
+        p.drawPixmap(0, 0, pm)
+        p.end()
+
+
+class Wordmark(QWidget):
+    """The LeadOutreach logo with its name; the dark-text or white-text file follows the theme."""
+    def __init__(self, height: int = 24, parent=None) -> None:
+        super().__init__(parent)
+        self._pms = {"dark": QPixmap(branding.brand_file("logo-for-dark-ui.png")),
+                     "light": QPixmap(branding.brand_file("logo-for-light-ui.png"))}
+        self._h = height
+        ref = self._pms["dark"]
+        self.setFixedSize(round(height * ref.width() / max(1, ref.height())), height)
+        self.setAccessibleName(branding.APP_NAME)
         theme.on_change(lambda *_: self.update(), self)
 
     def paintEvent(self, _e) -> None:  # noqa: N802
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        path = QPainterPath()
-        path.addRoundedRect(QRectF(self.rect()), 8, 8)
-        p.fillPath(path, theme.c("accent"))
-        s = int(self.width() * 0.62)
-        p.drawPixmap((self.width() - s) // 2, (self.height() - s) // 2 + 1,
-                     icons.pixmap("map-pin", "on_accent", s, stroke=2.4))
+        p.setRenderHints(QPainter.RenderHint.SmoothPixmapTransform | QPainter.RenderHint.Antialiasing)
+        src = self._pms["dark" if theme.current_name() == "dark" else "light"]
+        dpr = self.devicePixelRatioF()
+        pm = src.scaled(int(self.width() * dpr), int(self.height() * dpr), Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation)
+        pm.setDevicePixelRatio(dpr)
+        p.drawPixmap(0, (self.height() - round(pm.height() / dpr)) // 2, pm)
         p.end()
 
 
@@ -99,14 +123,16 @@ class Sidebar(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(12, 14, 12, 12)
         lay.setSpacing(2)
-        brand = QHBoxLayout()
+        brand = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self._brand = brand
         brand.setContentsMargins(4, 0, 0, 0)
         brand.setSpacing(10)
-        self.logo = LogoMark()
-        brand.addWidget(self.logo)
-        self.wordmark = label(branding.APP_NAME, "h3")
-        self.wordmark.setStyleSheet("font-size: 15px; font-weight: 700;")
-        brand.addWidget(self.wordmark, 1)
+        self.logo = LogoMark(28)                   # collapsed: icon only
+        self.logo.hide()
+        brand.addWidget(self.logo, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.wordmark = Wordmark(24)               # expanded: the logo with its name, matching the theme
+        brand.addWidget(self.wordmark)
+        brand.addStretch(1)
         self.collapse_btn = button("", "panel-left", "ghost", "sm", tooltip="Collapse sidebar")
         self.collapse_btn.clicked.connect(self.toggle)
         brand.addWidget(self.collapse_btn)
@@ -158,7 +184,8 @@ class Sidebar(QWidget):
         self._collapsed = collapsed
         target = COLLAPSED_W if collapsed else EXPANDED_W
         self.wordmark.setVisible(not collapsed)
-        self.logo.setVisible(not collapsed)
+        self.logo.setVisible(collapsed)
+        self._brand.setDirection(QBoxLayout.Direction.TopToBottom if collapsed else QBoxLayout.Direction.LeftToRight)
         self.collapse_btn.setToolTip("Expand sidebar" if collapsed else "Collapse sidebar")
         for b in self._buttons.values():
             b.set_collapsed(collapsed)

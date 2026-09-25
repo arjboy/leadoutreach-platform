@@ -137,7 +137,7 @@ class ChannelView(QWidget):
             saved = self.channel == "whatsapp" and not self.rt.has_session() and self.rt.wa_saved_login()
             if self.channel == "whatsapp":
                 msg = {"starting": "Connecting to WhatsApp… this takes a few seconds.",
-                       "disconnected": "Connect WhatsApp to start sending. You scan a QR code once and LeadGen "
+                       "disconnected": "Connect WhatsApp to start sending. You scan a QR code once and LeadOutreach "
                                        "remembers the login."}.get(kind, text)
                 if saved:
                     msg = "WhatsApp is not started yet. Reconnect to use your saved login."

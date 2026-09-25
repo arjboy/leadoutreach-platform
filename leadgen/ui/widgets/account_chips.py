@@ -155,9 +155,9 @@ class AccountChips(QFrame):
         wa = self.channel == "whatsapp"
         if confirm and not ConfirmDialog.ask(
                 self, f"{'Log out' if wa else 'Sign out'} {a.label}?",
-                ("This logs the number out of LeadGen and deletes ONLY this account's saved login. You can link it "
+                ("This logs the number out of LeadOutreach and deletes ONLY this account's saved login. You can link it "
                  "again later with a QR code." if wa else
-                 "LeadGen forgets the saved password / token for this account. You will have to sign in again to "
+                 "LeadOutreach forgets the saved password / token for this account. You will have to sign in again to "
                  "send with it."), "Log out" if wa else "Sign out", danger=True):
             return
         self.rt.logout_account(self.channel, a.id)
@@ -168,7 +168,7 @@ class AccountChips(QFrame):
     def remove(self, a: AccountInfo, confirm: bool = True) -> None:
         if confirm and not ConfirmDialog.ask(
                 self, f"Remove {a.label}?",
-                "The account is removed from LeadGen" + (" and its saved login is deleted. Other accounts are not "
+                "The account is removed from LeadOutreach" + (" and its saved login is deleted. Other accounts are not "
                                                          "touched." if self.channel == "whatsapp" else
                                                          ", including its saved password / token."), "Remove",
                 danger=True):

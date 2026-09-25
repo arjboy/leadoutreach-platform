@@ -53,7 +53,7 @@ class PausedBanner(QFrame):
         title, advice = outreach.PAUSE_INFO.get(code, ("Sending was paused", ""))
         if fault.get("state") == "interrupted":
             title = f"{CHANNEL_NAME[self.channel]} sending was interrupted"
-            advice = "LeadGen closed while a run was active. Check the messages that need review, then start again."
+            advice = "LeadOutreach closed while a run was active. Check the messages that need review, then start again."
         else:
             title = f"{CHANNEL_NAME[self.channel]} sending is paused: {title.lower()}"
         self.title.setText(title)
@@ -65,7 +65,7 @@ class PausedBanner(QFrame):
 
 
 class ReviewBanner(QFrame):
-    """'N messages need your review' - interrupted or unconfirmed sends that LeadGen will never retry by itself."""
+    """'N messages need your review' - interrupted or unconfirmed sends that LeadOutreach will never retry by itself."""
     reviewRequested = Signal()
 
     def __init__(self) -> None:
@@ -77,10 +77,10 @@ class ReviewBanner(QFrame):
         col = QVBoxLayout()
         col.setSpacing(2)
         self.title = label("", "h3", wrap=True)
-        self.text = label("LeadGen closed, lost the connection or did not get a confirmation while sending "
+        self.text = label("LeadOutreach closed, lost the connection or did not get a confirmation while sending "
                           "these, so it cannot tell whether they were delivered. They are NOT retried "
                           "automatically (that could message someone twice). Check the chat or your Sent folder, "
-                          "then tell LeadGen what happened.", None, wrap=True)
+                          "then tell LeadOutreach what happened.", None, wrap=True)
         col.addWidget(self.title)
         col.addWidget(self.text)
         lay.addLayout(col, 1)
@@ -101,7 +101,7 @@ class ReviewDialog(StyledDialog):
     def __init__(self, ctx, channel: str | None = None, focus_ids: list[int] | None = None,
                  parent: QWidget | None = None) -> None:
         super().__init__(parent or getattr(ctx, "window", None), "Messages that need review",
-                         "Open the chat or your Sent folder and check each one. LeadGen will not send any of them "
+                         "Open the chat or your Sent folder and check each one. LeadOutreach will not send any of them "
                          "again until you decide.", "eye", "warning", width=760)
         self.ctx, self.channel = ctx, channel
         self.table = QTableWidget(0, 5)

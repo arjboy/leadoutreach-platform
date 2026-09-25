@@ -11,9 +11,9 @@ from .. import icons, theme
 from .base import button, label
 
 PROMISE_TEXT = (
-    "Everything is stored locally on this computer (leads, messages, projects, accounts, settings) in the LeadGen "
+    "Everything is stored locally on this computer (leads, messages, projects, accounts, settings) in the LeadOutreach "
     "data folder, and everything stays on this computer except the license check and anonymous usage data (counts "
-    "only, never lead or message content). You can turn off usage data sharing in Settings. LeadGen has no user "
+    "only, never lead or message content). You can turn off usage data sharing in Settings. LeadOutreach has no user "
     "account and no ads, and we never see, keep or sell your leads or messages. Data also leaves your computer when "
     "YOU search Google Maps or send messages through your own WhatsApp/email accounts. Email passwords/tokens are "
     "kept in Windows Credential Manager. WhatsApp login sessions are saved inside the data folder - never share or "
@@ -24,7 +24,7 @@ SHORT_TEXT = ("Your leads and messages stay on this computer. Only the license c
 LIMITS_TITLE = "Honest limits"
 LIMITS_TEXT = (
     "WhatsApp automation is unofficial: WhatsApp can restrict a number that sends many unsolicited messages, and it "
-    "can stop working when WhatsApp changes. Email providers cap how much you can send (Gmail and others). LeadGen is "
+    "can stop working when WhatsApp changes. Email providers cap how much you can send (Gmail and others). LeadOutreach is "
     "engineered to fail safe — it never retries a message it is unsure about, and it pauses and tells you when "
     "something looks wrong — but it cannot guarantee delivery. Keep volume low, warm new numbers up, and honour "
     "every opt-out."

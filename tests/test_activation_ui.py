@@ -195,7 +195,7 @@ def test_no_qdialog_and_app_name_comes_from_branding(qapp, ctx, monkeypatch):
     assert "QDialog" not in inspect.getsource(act) and "QMessageBox" not in inspect.getsource(ui_app)
     monkeypatch.setattr(branding, "APP_NAME", "Renamed")
     p = ActivationPage(ctx, FakeBackend())
-    assert p.heading.text() == "Activate Renamed" and p.name_label.text() == "Renamed"
+    assert p.heading.text() == "Activate Renamed" and p.name_label.accessibleName() == "Renamed"
 
 
 # ---- wizard integration -----------------------------------------------------------------------

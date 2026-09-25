@@ -231,7 +231,7 @@ class ProjectsPage(Page):
         self.empty = EmptyState(
             "Create your first project",
             "A project keeps the leads for one client or niche together, so restaurants for one client never mix "
-            "with dentists for another. Everything in LeadGen follows the project you pick.",
+            "with dentists for another. Everything in LeadOutreach follows the project you pick.",
             kind="projects", action=("New project", self.new_project), action_icon="plus")
         self.views.addWidget(self.empty)
 

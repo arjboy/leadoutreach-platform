@@ -70,9 +70,9 @@ def names(events):
 # ---------------------------------------------------------------- merge_template
 def test_merge_all_tags():
     lead = {"name": "Glow Beauty Salon", "city": "Pune", "niche": "salon"}
-    s = {"my_name": "Arth", "my_signature": "- Arth, WebStudio"}
+    s = {"my_name": "Alex", "my_signature": "- Alex, WebStudio"}
     out = merge_template("Hi {first_name} ({name}) in {city}, {niche}? {my_name}\n{my_signature}", lead, s)
-    assert out == "Hi Glow (Glow Beauty Salon) in Pune, salon? Arth\n- Arth, WebStudio"
+    assert out == "Hi Glow (Glow Beauty Salon) in Pune, salon? Alex\n- Alex, WebStudio"
 
 
 def test_merge_unknown_and_literal_braces_untouched():
@@ -93,9 +93,9 @@ def test_merge_with_sqlite_row(repo):
 
 
 def test_sender_from_settings(repo):
-    repo.set_setting("my_name", "Arth")
+    repo.set_setting("my_name", "Alex")
     repo.set_setting("signature", "sig")
-    assert outreach.sender_from_settings(repo) == {"my_name": "Arth", "my_signature": "sig"}
+    assert outreach.sender_from_settings(repo) == {"my_name": "Alex", "my_signature": "sig"}
 
 
 def test_opt_out_keywords():

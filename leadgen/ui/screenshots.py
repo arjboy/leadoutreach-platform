@@ -340,14 +340,14 @@ def run(out_dir: str) -> list[Path]:
     populated = repo.count_leads() > 0
     repo.set_setting("first_run_done", "1")
     if not repo.get_setting("user_name"):
-        repo.set_setting("user_name", "Arth Sharma")
+        repo.set_setting("user_name", "Alex Morgan")
     tmp = tempfile.TemporaryDirectory(prefix="leadgen-shots-")
     empty_repo = Repo(Path(tmp.name) / "leadgen.db")
     empty_repo.set_setting("first_run_done", "1")
-    empty_repo.set_setting("user_name", "Arth Sharma")
+    empty_repo.set_setting("user_name", "Alex Morgan")
     proj_repo = Repo(Path(tmp.name) / "projects.db")
     proj_repo.set_setting("first_run_done", "1")
-    proj_repo.set_setting("user_name", "Arth Sharma")
+    proj_repo.set_setting("user_name", "Alex Morgan")
     proj_ids = seed_projects(proj_repo)
     try:
         for mode in ("dark", "light"):
@@ -380,7 +380,7 @@ def run(out_dir: str) -> list[Path]:
             wiz.show()
             for i, name in ((0, "welcome"), (1, "name"), (3, "project"), (4, "theme"), (5, "chrome"), (6, "done")):
                 if i == 1:
-                    wiz.name.setText("Arth Sharma")
+                    wiz.name.setText("Alex Morgan")
                 wiz._show(i)
                 settle(wctx)
                 shots.append(grab(wiz, out / f"{mode}-wizard-{name}.png"))

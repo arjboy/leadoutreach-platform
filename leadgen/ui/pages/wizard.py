@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 from ... import branding
 from .. import icons, theme
 from ..widgets import Illustration, button, label
-from ..widgets.sidebar import LogoMark
+from ..widgets.sidebar import Wordmark
 from ..widgets.window_chrome import ChromeMixin
 from .activation import ActivationPage
 
@@ -160,10 +160,7 @@ class Wizard(ChromeMixin, QWidget):
         sl.setSpacing(12)
         brand = QHBoxLayout()
         brand.setSpacing(10)
-        brand.addWidget(LogoMark(30))
-        wm = label(branding.APP_NAME, "h3")
-        wm.setStyleSheet("font-size: 16px; font-weight: 700;")
-        brand.addWidget(wm)
+        brand.addWidget(Wordmark(32))
         brand.addStretch(1)
         sl.addLayout(brand)
         sl.addStretch(1)
@@ -261,14 +258,14 @@ class Wizard(ChromeMixin, QWidget):
                            "your messages.")
         l1.addWidget(label("Your name", "caption"))
         self.name = QLineEdit(self.ctx.setting("user_name", "") or "")
-        self.name.setPlaceholderText("e.g. Arth Sharma")
+        self.name.setPlaceholderText("e.g. Alex Morgan")
         self.name.setMaximumWidth(420)
         self.name.textChanged.connect(lambda *_: self._validate())
         l1.addWidget(self.name)
         l1.addSpacing(6)
         l1.addWidget(label("Email signature (optional)", "caption"))
         self.signature = QPlainTextEdit(self.ctx.setting("signature", "") or "")
-        self.signature.setPlaceholderText("Regards,\nArth\nArth Web Studio")
+        self.signature.setPlaceholderText("Regards,\nYour name\nYour company")
         self.signature.setMaximumWidth(420)
         self.signature.setFixedHeight(100)
         l1.addWidget(self.signature)

@@ -23,7 +23,7 @@ class ComingSoon(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         lay = QVBoxLayout(self)
         lay.addWidget(EmptyState(f"{title} is on its way",
-                                 "This part of LeadGen arrives in a later update. Your leads are ready for it.",
+                                 "This part of LeadOutreach arrives in a later update. Your leads are ready for it.",
                                  kind="history"))
 
 

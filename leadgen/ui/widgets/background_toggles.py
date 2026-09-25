@@ -15,9 +15,9 @@ class BackgroundToggles(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(6)
         self.tray = QCheckBox("Keep running in the system tray")
-        self.tray.setToolTip("Off by default. Closing the window hides LeadGen to the tray so schedules keep "
+        self.tray.setToolTip("Off by default. Closing the window hides LeadOutreach to the tray so schedules keep "
                              "running; use the tray icon to quit.")
-        self.win = QCheckBox("Start LeadGen with Windows")
+        self.win = QCheckBox("Start LeadOutreach with Windows")
         self.win.setToolTip("Off by default. Adds one entry to your Windows start-up list (current user only); "
                             "switching this off removes it.")
         self.hint = label("", "small", wrap=True)

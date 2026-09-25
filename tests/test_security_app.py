@@ -153,7 +153,8 @@ def test_release_channel_fails_closed_with_an_empty_public_key(monkeypatch):
     from leadgen.ui import app
     monkeypatch.delenv("LEADGEN_CHANNEL", raising=False)
     monkeypatch.delenv("LEADGEN_LICENSE_PUBKEY", raising=False)
-    assert pubkey.PUBLIC_KEY_B64 == "" and pubkey.public_key_b64() == ""
+    monkeypatch.setattr(pubkey, "PUBLIC_KEY_B64", "")       # simulate a build that lost its embedded key
+    assert pubkey.public_key_b64() == ""
     assert app.channel() == "release"
     assert app.license_gate()        # refuses to run: no license, and no key that could ever verify one
 

@@ -2,7 +2,7 @@
 
 Friendly editor (time, weekday chips, one-off date, count, delay window, quiet hours) plus an advanced 5-field cron
 field with validation and a 'next 5 runs' preview. Per schedule: enable toggle, run now, missed-run policy, history.
-Honest limit shown in the UI: schedules only run while LeadGen is open (opt-in tray + start-with-Windows toggles).
+Honest limit shown in the UI: schedules only run while LeadOutreach is open (opt-in tray + start-with-Windows toggles).
 """
 from __future__ import annotations
 
@@ -57,8 +57,8 @@ class ScheduleEditor(StyledDialog):
 
     def __init__(self, ctx, channel: str, row: Any = None, parent: QWidget | None = None) -> None:
         super().__init__(parent or getattr(ctx, "window", None), "Edit schedule" if row else "New schedule",
-                         "LeadGen sends the messages by itself at the chosen time, with the same safety checks as a "
-                         "manual run. It only runs while LeadGen is open.", "calendar", width=720)
+                         "LeadOutreach sends the messages by itself at the chosen time, with the same safety checks as a "
+                         "manual run. It only runs while LeadOutreach is open.", "calendar", width=720)
         self.ctx = ctx
         self.rt = runtime.of(ctx)
         self.row = dict(row) if row is not None else None
@@ -200,7 +200,7 @@ class ScheduleEditor(StyledDialog):
         self.qe.setEnabled(self.respect.isChecked())
 
         # ---- missed runs
-        self.content.addWidget(label("If LeadGen was closed at the planned time", "section"))
+        self.content.addWidget(label("If LeadOutreach was closed at the planned time", "section"))
         self.missed = Segmented([("run_late", "Run late, within"), ("skip", "Skip that run")],
                                 d.get("missed_policy") or "run_late")
         self.grace = QSpinBox()
@@ -444,7 +444,7 @@ class SchedulesPanel(QWidget):
         nl = QVBoxLayout(note)
         nl.setContentsMargins(14, 10, 14, 10)
         nl.setSpacing(6)
-        nl.addWidget(label("Schedules only run while LeadGen is open. To keep them running, leave LeadGen open, "
+        nl.addWidget(label("Schedules only run while LeadOutreach is open. To keep them running, leave LeadOutreach open, "
                            "or turn on the options below (both are off until you choose them).", None, wrap=True))
         from .background_toggles import BackgroundToggles
         self.bg = BackgroundToggles(ctx)

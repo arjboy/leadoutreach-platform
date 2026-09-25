@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication
 
 from .. import branding
 from . import theme
-from .pages.activation import ActivationResult
+from .pages.activation import ActionResult, ActivationResult, LicenseInfo
 
 
 def create_app(argv: list[str] | None = None) -> QApplication:
@@ -20,6 +20,8 @@ def create_app(argv: list[str] | None = None) -> QApplication:
         app = QApplication(argv if argv is not None else sys.argv[:1])
     app.setApplicationName(branding.APP_NAME)
     app.setApplicationDisplayName(branding.APP_NAME)
+    from PySide6.QtGui import QIcon
+    app.setWindowIcon(QIcon(branding.brand_file("app.ico")))
     app.setStyle("Fusion")
     theme.load_fonts()
     theme.manager()
@@ -182,6 +184,44 @@ class LicenseBackend:
         return ActivationResult(False, d[0], d[1])
 
 
+    # ---- Settings > License -------------------------------------------------------------------------
+    def info(self) -> LicenseInfo:
+        from ..licensing import client
+        c = client.get_client()
+        st, d = c.status(), c.details()
+        return LicenseInfo(valid=st.valid, plan=st.plan or "", summary=st.summary(),
+                           status_text="Active" if st.valid else (st.message or st.reason), lifetime=st.is_lifetime,
+                           activated_at=d["activated_at"], expires_at=None if st.is_lifetime else st.expires_at,
+                           last_check=d["last_check"], transfers_left=d["transfers_remaining"],
+                           offline=bool(st.valid and st.needs_online_check))
+
+    def sign_out(self) -> ActionResult:
+        """Local only: forget the license on this PC. The key stays tied to this PC."""
+        try:
+            from ..licensing import client, guard
+            client.get_client().sign_out()
+            guard.invalidate()
+        except Exception as e:  # noqa: BLE001
+            return ActionResult(False, "server_error", f"Couldn't sign out ({type(e).__name__}).")
+        return ActionResult(True)
+
+    def deregister(self) -> ActionResult:
+        """Release the key on the server (spends a transfer), then sign out here."""
+        try:
+            from ..licensing import client, guard
+            from ..licensing.errors import LicenseError
+        except Exception as e:  # noqa: BLE001
+            return ActionResult(False, "unavailable", f"License check unavailable ({type(e).__name__}).")
+        try:
+            left = client.get_client().deregister()
+            guard.invalidate()
+        except LicenseError as e:
+            return ActionResult(False, e.code, str(e))
+        except Exception as e:  # noqa: BLE001
+            return ActionResult(False, "server_error", f"Couldn't deregister ({type(e).__name__}).")
+        return ActionResult(True, "ok", "", left)
+
+
 _HARD_DENIALS = ("revoked", "expired", "machine_mismatch", "key_already_used", "bad_token", "tampered",
                  "clock_tampered", "integrity")
 
@@ -235,6 +275,7 @@ def run(argv: list[str] | None = None) -> int:
     gate = license_gate_detail()
     backend = LicenseBackend() if gate else None
     ctx, state = build(repo, license_gate=gate, backend=backend, on_quit=app.quit)
+    ctx.license_backend = LicenseBackend() if channel() == "release" else None     # Settings > License
     win = state.get("window")
     if win is not None and "--minimized" in (argv or sys.argv) or "--minimized" in sys.argv:
         tray = getattr(ctx, "tray", None)
@@ -259,6 +300,9 @@ def run(argv: list[str] | None = None) -> int:
             cur.show()
         lock.unlocked.connect(back)
         lock.show()
+        lock.activateWindow()
+
+    ctx.request_relock = denied
 
     start_license_background(app, on_denied=denied)
     app.aboutToQuit.connect(lambda: shutdown(ctx))

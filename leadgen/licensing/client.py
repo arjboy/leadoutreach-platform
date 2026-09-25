@@ -267,6 +267,18 @@ class LicenseClient:
                              offline_grace_left=grace_left,
                              needs_online_check=(now - t.issued_at) > HEARTBEAT_INTERVAL, **common)
 
+    def details(self) -> dict:
+        """Facts for Settings > License (all optional): activated_at, last_check (epoch seconds), transfers_remaining
+        (None = not known yet: older server / never reported)."""
+        m = self.store.meta()
+
+        def num(k):
+            v = m.get(k)
+            return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+        tr = num("transfers_remaining")
+        return {"activated_at": num("activated_at"), "last_check": num("last_heartbeat"),
+                "transfers_remaining": None if tr is None else int(tr)}
+
     def engine_key(self) -> bytes | None:
         """The payload key from a currently valid token, else None."""
         if not self.status().valid:

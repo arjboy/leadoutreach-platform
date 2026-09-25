@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLineEdit, QVBoxLayout, QWidg
 from ... import branding
 from .. import icons, theme
 from ..widgets import button, label, set_prop
-from ..widgets.sidebar import LogoMark
+from ..widgets.sidebar import Wordmark
 from ..widgets.usage_toggle import UsageSharingToggle
 
 KEY_CHARS = 24                     # LGEN + 4 groups of 4 + 4 checksum characters
@@ -65,6 +65,30 @@ class ActivationResult:
     message: str = ""
     plan: str | None = None
     days_left: float | None = None      # None with ok => lifetime
+
+
+@dataclass
+class LicenseInfo:
+    """What Settings > License shows. ``summary``/``remaining`` come from the licensing client so the wording (days,
+    hours under 24 h for custom plans) lives in one place."""
+    valid: bool = False
+    plan: str = ""
+    summary: str = ""              # "Custom license, 3 days left" / "Lifetime license" / the reason when not valid
+    status_text: str = ""          # "Active" or the plain-language reason
+    lifetime: bool = False
+    activated_at: float | None = None
+    expires_at: float | None = None
+    last_check: float | None = None
+    transfers_left: int | None = None      # None = not known yet
+    offline: bool = False                  # the last online check is overdue (probably offline)
+
+
+@dataclass
+class ActionResult:
+    ok: bool
+    code: str = "ok"
+    message: str = ""
+    transfers_left: int | None = None
 
 
 def format_key(raw: str) -> str:
@@ -188,8 +212,7 @@ class ActivationPage(QWidget):
         bl = QHBoxLayout(self.brand)
         bl.setContentsMargins(0, 0, 0, 4)
         bl.setSpacing(10)
-        bl.addWidget(LogoMark(34))
-        self.name_label = label(branding.APP_NAME, "h2")
+        self.name_label = Wordmark(34)            # the logo already reads the product name
         bl.addWidget(self.name_label)
         bl.addStretch(1)
         self.brand.setVisible(not embedded)       # the wizard's side panel already shows the logo

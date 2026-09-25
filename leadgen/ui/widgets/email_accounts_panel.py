@@ -404,8 +404,8 @@ class EmailAccountsPanel(QWidget):
 
         def fn() -> tuple[bool, str | None]:
             return email_sender.send_email(
-                acc, acc.email, "LeadGen test email",
-                "This is a test email from LeadGen. Your email sending is set up correctly.",
+                acc, acc.email, "LeadOutreach test email",
+                "This is a test email from LeadOutreach. Your email sending is set up correctly.",
                 unsubscribe_text=None)
 
         def ok(res: tuple[bool, str | None]) -> None:
