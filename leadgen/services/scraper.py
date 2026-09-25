@@ -60,12 +60,26 @@ def _with_hl(url: str) -> str:
     return url + ("&" if "?" in url else "?") + "hl=en"
 
 
+_GOOGLE_HOST = re.compile(r"^(?:www\.|maps\.)?google\.[a-z]{2,3}(?:\.[a-z]{2})?$")
+
+
+def is_maps_place_link(href: str) -> bool:
+    """Only Google Maps listing links are ever opened in the automated browser: the page is third-party content, so
+    an anchor pointing anywhere else must not steer the driver to an arbitrary site."""
+    if "/maps/place/" not in href:
+        return False
+    if href.startswith("/") and not href.startswith("//"):
+        return True
+    p = urlsplit(href)
+    return p.scheme == "https" and bool(_GOOGLE_HOST.match((p.hostname or "").lower()))
+
+
 def parse_feed_links(html: str) -> list[str]:
     soup = BeautifulSoup(html or "", "html.parser")
     seen: dict[str, None] = {}
     for a in soup.find_all("a", href=True):
         href = a["href"].strip()
-        if "/maps/place/" in href:
+        if is_maps_place_link(href):
             seen.setdefault(href, None)
     return list(seen)
 
@@ -287,7 +301,7 @@ class MapsScraper:
             return []
         if 'role="feed"' not in html:
             cur = getattr(driver, "current_url", "") or ""
-            if "/maps/place/" in cur:  # single result opened directly
+            if is_maps_place_link(cur):  # single result opened directly
                 return [cur]
             self._log("No results feed found for this search.")
             return []

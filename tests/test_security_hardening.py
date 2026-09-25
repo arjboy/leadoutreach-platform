@@ -227,3 +227,31 @@ def test_not_a_zip_is_refused_cleanly(tmp_path):
     from leadgen.db.repo import Repo
     with pytest.raises(importer.ImportLimitError):
         importer.import_xlsx(p, Repo(tmp_path / "t.db"))
+
+
+# ----------------------------------------------------------------------------- scraper link steering (SEC-09)
+@pytest.mark.parametrize("href,ok", [
+    ("/maps/place/Foo/@1,2", True), ("https://www.google.com/maps/place/X", True),
+    ("https://www.google.co.in/maps/place/X", True), ("https://evil.example/maps/place/x", False),
+    ("//evil.com/maps/place/x", False), ("http://www.google.com/maps/place/x", False),
+    ("https://google.com.evil.com/maps/place/x", False), ("javascript:/maps/place/", False),
+])
+def test_only_google_maps_listing_links_are_followed(href, ok):
+    from leadgen.services.scraper import is_maps_place_link, parse_feed_links
+    assert is_maps_place_link(href) is ok
+    assert (parse_feed_links(f'<a href="{href}">x</a>') == [href]) is ok
+
+
+# ----------------------------------------------------------------------------- data-subject export (SEC-10)
+def test_lead_data_export_includes_messages_and_contact_history(tmp_path):
+    import json
+    from leadgen.db.repo import Repo
+    from leadgen.services import outreach
+    repo = Repo(tmp_path / "t.db")
+    lid, _ = repo.upsert_lead({"name": "A", "phone": "9893199370", "phone_norm": "919893199370"})
+    outreach.enqueue(repo, [lid], "whatsapp", body="Hello {name}")
+    p = tmp_path / "lead.json"
+    assert exporter.export_lead_data(repo, lid, p)
+    d = json.loads(p.read_text(encoding="utf-8"))
+    assert d["messages_queued_or_sent"] and "Hello A" in d["messages_queued_or_sent"][0]["body"]
+    assert "contact_history" in d

@@ -83,6 +83,9 @@ def export_lead_data(repo: Repo, lead_id: int, path: str | Path) -> bool:
     payload = {
         "lead": dict(lead),
         "activity": [dict(a) for a in repo.get_activity(lead_id)],
+        # a data-subject export must cover everything held about the person, not only the lead card
+        "messages_queued_or_sent": [dict(r) for r in repo._q("SELECT * FROM outreach_queue WHERE lead_id = ?", (lead_id,))],
+        "contact_history": [dict(r) for r in repo._q("SELECT * FROM contact_history WHERE lead_id = ?", (lead_id,))],
         "suppressed": repo.is_suppressed(lead["phone_norm"] or None, lead["email"] or None),
     }
     Path(path).write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
