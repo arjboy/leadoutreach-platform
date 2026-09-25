@@ -306,6 +306,103 @@ async function unrevoke(c: AC, id: string) {
   return json({ ok: true, status });
 }
 
+// ------------------------------------------------------------- license deletion
+
+const DELETE_CAP = 500;
+const LIC_ID_RE = /^lic_[0-9a-f]{12}$/;
+function chunk<T>(a: T[], n: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < a.length; i += n) out.push(a.slice(i, i + n));
+  return out;
+}
+
+/**
+ * Delete licenses and every dependent row in ONE D1 batch (children first, then licenses).
+ * Active licenses (status 'active') are skipped unless include_active is true.
+ * Audit: one entry per request, counts + key hints (last 4) + plan/status summary only.
+ */
+async function deleteLicenses(c: AC, b: Record<string, any>, single: string | null) {
+  const dry = b.dry_run === true;
+  if (!dry) {
+    const wait = await hit(c.env, "admindelete:" + c.ipHash, 60, 30);
+    if (wait) throw new HttpError(429, "rate_limited", "Too many delete requests", { "retry-after": String(wait) });
+    if (b.confirm !== true) throw bad("confirm:true is required");
+  }
+  if (b.include_active !== undefined && typeof b.include_active !== "boolean") throw bad("include_active must be true or false");
+  const includeActive = b.include_active === true;
+  await materializeExpiry(c.env, c.now);
+
+  let ids: string[] = [];
+  let mode: string;
+  if (single) {
+    ids = [single];
+    mode = "single";
+  } else if (Array.isArray(b.ids)) {
+    if (b.filter !== undefined) throw bad("Send ids or filter, not both");
+    if (b.ids.length > DELETE_CAP) throw bad(`At most ${DELETE_CAP} licenses per request`);
+    for (const i of b.ids) if (typeof i !== "string" || !LIC_ID_RE.test(i)) throw bad("ids must be license ids");
+    ids = [...new Set<string>(b.ids)];
+    mode = "ids";
+  } else if (b.filter && typeof b.filter === "object" && !Array.isArray(b.filter)) {
+    const f = b.filter;
+    if (!["revoked", "unused", "expired"].includes(f.status)) throw bad("filter.status must be revoked, unused or expired");
+    const args: unknown[] = [f.status];
+    let extra = "";
+    if (f.older_than_days !== undefined && f.older_than_days !== null) {
+      if (typeof f.older_than_days !== "number" || !Number.isInteger(f.older_than_days) || f.older_than_days < 0 || f.older_than_days > 36500) throw bad("older_than_days must be a whole number of days");
+      extra = " AND created_at < ?";
+      args.push(c.now - f.older_than_days * 86400);
+    }
+    const r = await c.env.DB.prepare(`SELECT id FROM licenses WHERE status = ?${extra} ORDER BY created_at LIMIT ${DELETE_CAP + 1}`).bind(...args).all<{ id: string }>();
+    ids = (r.results ?? []).map((x) => x.id);
+    if (ids.length > DELETE_CAP) throw bad(`More than ${DELETE_CAP} licenses match; narrow the filter or repeat the request`);
+    mode = "filter";
+  } else {
+    throw bad("Send ids or filter");
+  }
+
+  const found: LicenseRow[] = [];
+  for (const part of chunk(ids, 50)) {
+    const r = await c.env.DB.prepare(`SELECT * FROM licenses WHERE id IN (${part.map(() => "?").join(",")})`).bind(...part).all<LicenseRow>();
+    found.push(...(r.results ?? []));
+  }
+  const notFound = ids.length - found.length;
+  const targets = found.filter((l) => includeActive || l.status !== "active");
+  const skippedActive = found.length - targets.length;
+
+  if (dry) {
+    const by_status: Record<string, number> = {};
+    for (const l of found) by_status[l.status] = (by_status[l.status] ?? 0) + 1;
+    return json({ dry_run: true, would_delete: targets.length, skipped_active: skippedActive, not_found: notFound, by_status });
+  }
+  if (targets.length) {
+    const stmts: D1PreparedStatement[] = [];
+    for (const part of chunk(targets.map((l) => l.id), 50)) {
+      const q = part.map(() => "?").join(",");
+      for (const t of ["usage_reports", "usage_daily", "activation_log", "email_log", "devices"]) {
+        stmts.push(c.env.DB.prepare(`DELETE FROM ${t} WHERE license_id IN (${q})`).bind(...part));
+      }
+      stmts.push(c.env.DB.prepare(`DELETE FROM licenses WHERE id IN (${q})`).bind(...part));
+    }
+    await c.env.DB.batch(stmts);
+  }
+
+  const summary: Record<string, number> = {};
+  for (const l of targets) summary[`${l.plan}/${l.status}`] = (summary[`${l.plan}/${l.status}`] ?? 0) + 1;
+  await audit(c, "license_delete", null, {
+    mode,
+    deleted: targets.length,
+    skipped_active: skippedActive,
+    not_found: notFound,
+    include_active: includeActive,
+    key_hints: targets.slice(0, 50).map((l) => l.key_hint),
+    summary,
+  });
+  // best effort: nudge live apps to re-check now (they will get key_not_found)
+  await Promise.all(targets.filter((l) => l.machine_hash).map((l) => closeLicenseSocket(c.env, l.id, "deleted").catch(() => {})));
+  return json({ deleted: targets.length, skipped_active: skippedActive, not_found: notFound });
+}
+
 async function resetDevice(c: AC, id: string) {
   const l = await getLicense(c.env, id);
   if (l.status === "revoked") throw new HttpError(409, "conflict", "Unrevoke the license first");
@@ -589,6 +686,15 @@ async function route(c: AC, path: string): Promise<Response> {
       if (m === "GET") return listLicenses(c);
     }
     if (seg.length === 2 && seg[1] === "generate" && m === "POST") return generate(c);
+    if (seg.length === 2 && seg[1] === "bulk-delete" && m === "POST") return deleteLicenses(c, await body(c.req), null);
+    if (seg.length === 2 && m === "DELETE") {
+      if (!LIC_ID_RE.test(seg[1])) throw new HttpError(404, "not_found", "License not found");
+      const b = await body(c.req);
+      const qp = c.url.searchParams;
+      if (qp.get("confirm") === "true") b.confirm = true;
+      if (qp.get("include_active") === "true") b.include_active = true;
+      return deleteLicenses(c, b, seg[1]);
+    }
     if (seg.length === 2) {
       if (m === "GET") return licenseDetail(c, seg[1]);
       if (m === "PATCH") return patchLicense(c, seg[1]);

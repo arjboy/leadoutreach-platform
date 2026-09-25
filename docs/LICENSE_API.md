@@ -241,6 +241,7 @@ untrusted, render them escaped, and never store more than these fields.
   app_version, result)`, `announcements(...)`, `release(...)`.
 - Admin (dashboard/CLI, out of contract for the client): generate keys (raw shown once), list/search,
   show, revoke, reset-device (audit-logged), set transfers (audit-logged), extend, stats, manage announcements and the release record.
+- **Delete licenses** (admin, audit-logged as one `license_delete` entry per request): `DELETE /admin/api/licenses/:id` (body or query `confirm=true`, optional `include_active`) and `POST /admin/api/licenses/bulk-delete` with `{"ids":[...]}` or `{"filter":{"status":"revoked|unused|expired","older_than_days":N}}`, plus `"confirm":true`. Max 500 licenses per request. ACTIVE licenses are skipped (`skipped_active`) unless `"include_active":true`. Removes the license and its devices, usage rows, activation log and e-mail log in one batch. Returns `{"deleted","skipped_active","not_found"}`; repeating the call is harmless. `"dry_run":true` returns `would_delete` and `by_status` without changing anything. A deleted key answers `404 key_not_found` on activate, like any unknown key; a live app is told to refresh.
 
 ## 8. Live announcements: `GET /v1/live` (WebSocket, Cloudflare Worker only)
 

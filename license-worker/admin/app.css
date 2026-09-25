@@ -276,3 +276,10 @@ pre.tpl { background: var(--panel-2); border: 1px solid var(--border); border-ra
 .brand .brand-sub { font-size: 12px; font-weight: 600; opacity: .65; }
 .login-logo { margin-bottom: 16px; }
 .login-logo img { height: 34px; }
+
+/* bulk selection + delete */
+th.chk, td.chk { width: 34px; padding-right: 0; }
+.bulkbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; margin-bottom: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel-2); position: sticky; top: 8px; z-index: 5; }
+.bulkbar[hidden] { display: none; }
+.bulkbar .btn.danger:last-child { margin-left: auto; }
+.notice-danger { margin-top: 12px; padding: 10px 12px; border-radius: 8px; background: var(--bad-soft); color: var(--bad); }

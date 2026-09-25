@@ -101,7 +101,7 @@ function table(cols, rows, { empty = "Nothing here yet", onRow } = {}) {
   if (!rows.length) return h("div", { class: "table-wrap" }, h("div", { class: "empty" }, empty));
   return h("div", { class: "table-wrap" }, h("table", null,
     h("thead", null, h("tr", null, cols.map((c) => h("th", { class: c.cls || "" }, c.label)))),
-    h("tbody", null, rows.map((r) => h("tr", { class: onRow ? "click" : "", onclick: onRow ? (e) => { if (!e.target.closest("button,a")) onRow(r); } : null },
+    h("tbody", null, rows.map((r) => h("tr", { class: onRow ? "click" : "", onclick: onRow ? (e) => { if (!e.target.closest("button,a,input")) onRow(r); } : null },
       cols.map((c) => h("td", { class: (c.cls || "") + (c.wrap ? " wrap" : "") }, c.render(r))))))));
 }
 
@@ -185,26 +185,66 @@ async function viewLicenses() {
     h("button", { class: "btn primary", onclick: () => generateDialog(reload) }, "+ Generate keys")));
   main.append(h("div", { class: "row", style: { marginBottom: "14px" } }, searchBox, status, plan,
     licState.batch ? h("button", { class: "btn sm", onclick: () => { licState.batch = ""; reload(); } }, "Batch: " + licState.batch.slice(0, 14) + " ✕") : null));
+  const days = h("input", { class: "input", type: "number", min: "0", value: "30", "aria-label": "Older than days", style: { width: "64px", padding: "3px 6px" } });
+  main.append(h("div", { class: "row small", style: { marginBottom: "14px" } }, h("span", { class: "muted" }, "Clean up:"),
+    h("button", { class: "btn sm danger", onclick: guard(() => deleteByFilter({ status: "revoked" }, "revoked keys", reload)) }, "Delete all revoked keys"),
+    h("button", { class: "btn sm danger", onclick: guard(() => { const n = Math.max(0, parseInt(days.value, 10) || 0); return deleteByFilter({ status: "unused", older_than_days: n }, `unused keys older than ${n} days`, reload); }) }, "Delete unused keys older than"),
+    days, h("span", { class: "muted" }, "days")));
+  const bar = h("div", { class: "bulkbar", hidden: true });
+  main.append(bar);
   const holder = h("div", null, loading()); main.append(holder);
-  async function reload() {
-    const p = new URLSearchParams({ limit: "25", offset: String(licState.offset) });
-    for (const k of ["q", "status", "plan", "batch"]) if (licState[k]) p.set(k, licState[k]);
-    const d = await api("GET", "/licenses?" + p);
-    clear(holder).append(licenseTable(d.licenses, reload));
+  let d = { licenses: [], total: 0 };
+  const filterParams = () => { const p = new URLSearchParams(); for (const k of ["q", "status", "plan", "batch"]) if (licState[k]) p.set(k, licState[k]); return p; };
+  function renderBar() {
+    clear(bar);
+    if (!sel.size) { bar.hidden = true; return; }
+    bar.hidden = false;
+    const allOnPage = d.licenses.length > 0 && d.licenses.every((l) => sel.has(l.id));
+    const cap = Math.min(d.total, 500);
+    bar.append(h("strong", null, `${fmtNum(sel.size)} selected`),
+      allOnPage && d.total > d.licenses.length && sel.size < cap ? h("button", { class: "btn sm ghost", onclick: guard(selectFiltered) }, `Select all ${fmtNum(cap)} filtered${d.total > 500 ? " (max 500)" : ""}`) : null,
+      h("button", { class: "btn sm ghost", onclick: () => { sel.clear(); render(); } }, "Clear"),
+      h("button", { class: "btn sm danger", onclick: guard(bulkDelete) }, `Delete selected (${sel.size})`));
+  }
+  async function selectFiltered() {
+    for (let off = 0; off < Math.min(d.total, 500); off += 200) {
+      const p = filterParams(); p.set("limit", "200"); p.set("offset", String(off));
+      const r = await api("GET", "/licenses?" + p);
+      for (const l of r.licenses) if (sel.size < 500) sel.set(l.id, { id: l.id, status: l.status });
+    }
+    render();
+  }
+  async function bulkDelete() {
+    const byStatus = {}; for (const v of sel.values()) byStatus[v.status] = (byStatus[v.status] || 0) + 1;
+    if (await deleteDialog({ byStatus, request: { ids: [...sel.keys()] } })) { sel.clear(); await reload(); }
+  }
+  function render() {
+    clear(holder).append(licenseTable(d.licenses, reload, render));
     holder.append(h("div", { class: "pager" }, h("span", null, `${fmtNum(d.total)} license${d.total === 1 ? "" : "s"}`),
       h("div", { class: "row" },
         h("button", { class: "btn sm", disabled: licState.offset === 0, onclick: () => { licState.offset = Math.max(0, licState.offset - 25); reload(); } }, "Previous"),
         h("button", { class: "btn sm", disabled: licState.offset + 25 >= d.total, onclick: () => { licState.offset += 25; reload(); } }, "Next"))));
+    renderBar();
+  }
+  async function reload() {
+    const p = filterParams(); p.set("limit", "25"); p.set("offset", String(licState.offset));
+    d = await api("GET", "/licenses?" + p);
+    if (!d.licenses.length && licState.offset > 0) { licState.offset = Math.max(0, licState.offset - 25); return reload(); }
+    render();
   }
   const rl = guard(reload);
   let t; searchBox.addEventListener("input", () => { clearTimeout(t); t = setTimeout(() => { licState.q = searchBox.value.trim(); licState.offset = 0; rl(); }, 250); });
   status.addEventListener("change", () => { licState.status = status.value; licState.offset = 0; rl(); });
   plan.addEventListener("change", () => { licState.plan = plan.value; licState.offset = 0; rl(); });
+  sel.clear();
   await reload();
 }
 
-function licenseTable(rows, reload) {
+function licenseTable(rows, reload, rerender) {
+  const allOn = rows.length > 0 && rows.every((l) => sel.has(l.id));
+  const head = h("input", { type: "checkbox", "aria-label": "Select all on this page", checked: allOn, onchange: (e) => { for (const l of rows) e.target.checked ? sel.set(l.id, { id: l.id, status: l.status }) : sel.delete(l.id); rerender(); } });
   return table([
+    { label: head, cls: "chk", render: (l) => h("input", { type: "checkbox", "aria-label": "Select license ending " + l.key_hint, checked: sel.has(l.id), onchange: (e) => { e.target.checked ? sel.set(l.id, { id: l.id, status: l.status }) : sel.delete(l.id); rerender(); } }) },
     { label: "Key", render: (l) => h("span", { class: "mono" }, "…" + l.key_hint) },
     { label: "Plan", render: (l) => planBadge(l.plan, l.term_seconds) }, { label: "Status", render: (l) => statusBadge(l.status) },
     { label: "Customer", wrap: true, render: (l) => h("div", null, l.customer_name || h("span", { class: "muted" }, "-"), l.customer_email && h("div", { class: "muted small" }, l.customer_email)) },
@@ -221,6 +261,7 @@ function rowActions(l, reload) {
   const acts = [];
   if (l.status === "revoked") acts.push(h("button", { class: "btn sm", onclick: run(() => api("POST", `/licenses/${l.id}/unrevoke`).then(() => toast("License restored"))) }, "Restore"));
   else acts.push(h("button", { class: "btn sm danger", onclick: run(async () => { if (await confirmDialog("Revoke license?", "The app will stop working on its next check. You can restore it later.", "Revoke", true)) { await api("POST", `/licenses/${l.id}/revoke`); toast("License revoked"); } }) }, "Revoke"));
+  acts.push(h("button", { class: "btn sm danger", onclick: guard(async () => { if (await deleteDialog({ byStatus: { [l.status]: 1 }, request: { ids: [l.id] }, title: "Delete license key?" })) { sel.delete(l.id); await reload(); } }) }, "Delete"));
   return acts;
 }
 
@@ -331,7 +372,8 @@ async function viewLicense(id) {
     h("button", { class: "btn", onclick: () => extendDialog(l, refresh) }, "Extend"),
     h("button", { class: "btn", onclick: () => transfersDialog(l, refresh) }, "Adjust transfers"),
     l.machine_short ? h("button", { class: "btn", onclick: run(async () => { if (await confirmDialog("Reset device?", "Frees the single computer binding so the customer can activate on a new machine. The term clock is NOT restarted. This is recorded in the audit log.", "Reset device")) { await api("POST", `/licenses/${id}/reset-device`); toast("Device binding cleared"); } else throw Object.assign(new Error("cancel"), { status: 401 }); }) }, "Reset device") : null,
-    l.status === "revoked" ? h("button", { class: "btn", onclick: run(() => api("POST", `/licenses/${id}/unrevoke`)) }, "Restore") : h("button", { class: "btn danger", onclick: run(async () => { if (await confirmDialog("Revoke license?", "The app stops working on its next check.", "Revoke", true)) await api("POST", `/licenses/${id}/revoke`); else throw Object.assign(new Error("cancel"), { status: 401 }); }) }, "Revoke")];
+    l.status === "revoked" ? h("button", { class: "btn", onclick: run(() => api("POST", `/licenses/${id}/unrevoke`)) }, "Restore") : h("button", { class: "btn danger", onclick: run(async () => { if (await confirmDialog("Revoke license?", "The app stops working on its next check.", "Revoke", true)) await api("POST", `/licenses/${id}/revoke`); else throw Object.assign(new Error("cancel"), { status: 401 }); }) }, "Revoke"),
+    h("button", { class: "btn danger", onclick: guard(async () => { if (await deleteDialog({ byStatus: { [l.status]: 1 }, request: { ids: [id] }, title: "Delete license key?" })) location.hash = "#/licenses"; }) }, "Delete")];
   main.replaceChildren(pageHead(h("span", null, h("a", { href: "#/licenses", class: "muted", style: { fontWeight: 500 } }, "Licenses / "), h("span", { class: "keybox" }, maskKey(l.key_hint))), null, ...actions));
   main.append(body);
   const dev = d.device;

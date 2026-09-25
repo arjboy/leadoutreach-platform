@@ -23,7 +23,7 @@ Screenshots are in `docs/screens/`.
 |---|---|
 | Login (`01-login`) | Paste the admin token; it stays in `sessionStorage` for the tab only. |
 | Overview (`02-overview`, dark `11`, mobile `12`) | Active devices 24 h / 7 d / 30 d, totals, unredeemed and expiring keys, DAU/WAU/MAU chart, version and country distribution, licenses by status/plan, aggregate leads and messages with growth, recent activations, heavy users. |
-| Licenses (`03-licenses`) | Search and filter table, Revoke/Restore in the row, click for details. **Generate keys** dialog (`04`): plan, quantity, redeem-by, customer, note, recipients, e-mail option. |
+| Licenses (`03-licenses`) | Search and filter table, Revoke/Restore/Delete in the row, checkboxes for bulk delete, "Delete all revoked keys" quick action, click for details. **Generate keys** dialog (`04`): plan, quantity, redeem-by, customer, note, recipients, e-mail option. |
 | Keys generated (`05`) | One-time results: Copy per key, Copy all, Download CSV, e-mail template per key with Copy and "Open in mail app". |
 | License detail (`06`) | Device, last seen, version, country, usage timeline, latest usage snapshot, activation log; E-mail key, Extend, Reset device, Revoke. |
 | Devices (`07`) | Active devices by window with counters. |
