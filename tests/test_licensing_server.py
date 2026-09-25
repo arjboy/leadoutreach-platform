@@ -37,7 +37,7 @@ def code(r):
 # ---------- keys ----------
 def test_key_format_and_checksum():
     k = keys.generate_key()
-    assert k.startswith("LGEN-") and len(k) == len("LGEN-XXXX-XXXX-XXXX-XXXX-CCCC")
+    assert k.startswith("LOUT-") and len(k) == len("LOUT-XXXX-XXXX-XXXX-XXXX-CCCC")
     assert keys.normalize_key(k) == k
     assert keys.normalize_key(k.lower().replace("-", " ")) == k
     body = k.replace("-", "")[4:]
@@ -97,7 +97,7 @@ def test_activation_happy_path_and_response_shape(env):
     r = activate(env, key, stats_opt_in=True)
     assert r.status_code == 200
     d = r.json()
-    assert set(d) == {"token", "license", "announcements", "release", "server_time"}
+    assert set(d) == {"token", "license", "announcements", "release", "server_time", "check_interval_seconds"}
     assert d["license"]["plan"] == "year" and d["license"]["status"] == "active"
     assert d["license"]["activated_at"] == int(env.clock())
     assert d["license"]["expires_at"] == int(env.clock()) + 365 * 86400

@@ -23,6 +23,7 @@ PY_PATTERNS = {
     "google-clients": r"googleapiclient|google_auth_oauthlib|google\.auth|google\.oauth2|run_local_server",
     "other-http": r"^\s*(?:import|from)\s+(?:httpx|aiohttp|urllib3|pycurl|websockets?|xmlrpc|paramiko)\b",
     "qt-network": r"QNetworkAccessManager|QNetworkRequest|QTcpSocket|QUdpSocket|QSslSocket|QtNetwork|QWebEngine",
+    "qt-websocket": r"QtWebSockets|QWebSocket",
     "browser-launch": r"\bwebbrowser\.|QDesktopServices\.openUrl\(\s*QUrl\(\s*(?!.*fromLocalFile)",
 }
 JS_PATTERNS = {
@@ -44,7 +45,8 @@ ALLOWED_PY = {
     "selenium": {"leadgen/services/scraper.py": "1"},
     "google-clients": {"leadgen/services/email_auth.py": "5", "leadgen/services/email_sender.py": "5"},
     "other-http": {"leadgen/services/netguard.py": "7"},
-    "qt-network": {},
+    "qt-network": {"leadgen/services/live_announcements.py": "9"},      # QNetworkRequest: the handshake header
+    "qt-websocket": {"leadgen/services/live_announcements.py": "9"},
     "browser-launch": {"leadgen/ui/pages/lead_detail.py": "8"},
 }
 ALLOWED_JS = {
@@ -192,7 +194,7 @@ def test_the_scanner_itself_detects_network_code():
         "requests": "import requests", "urllib.request": "urllib.request.urlopen(u)", "socket": "import socket",
         "http.client": "conn = http.client.HTTPSConnection(h)", "smtp": "s = smtplib.SMTP('h', 25)",
         "selenium": "from selenium import webdriver", "google-clients": "from googleapiclient.discovery import build",
-        "other-http": "import httpx", "qt-network": "m = QNetworkAccessManager()",
+        "other-http": "import httpx", "qt-network": "m = QNetworkAccessManager()", "qt-websocket": "from PySide6.QtWebSockets import QWebSocket",
         "browser-launch": "webbrowser.open(url)",
     }
     for name, code in samples.items():

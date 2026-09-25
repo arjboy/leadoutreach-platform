@@ -155,9 +155,12 @@ class Service:
         return {"token": self._token(lic, now),
                 "license": {"plan": lic["plan"], "status": lic["status"],
                             "activated_at": lic["activated_at"], "expires_at": lic["expires_at"],
+                            "transfers_remaining": lic["transfers_remaining"],
                             **({"term_seconds": lic["term_seconds"]} if lic["plan"] == "custom" else {})},
                 "announcements": self._announcements(lic, now, app_version),
-                "release": self._release(app_version), "server_time": now}
+                "release": self._release(app_version),
+                "check_interval_seconds": max(300, min(86400, int(getattr(self.s, "check_interval_seconds", 3600) or 3600))),
+                "server_time": now}
 
     def _touch(self, lic, now, ip, machine_hash=None, parts=None, opt_in=None, usage=None, bump=False):
         sets, args = ["last_seen_at=?", "last_ip=?"], [now, ip]

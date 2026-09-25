@@ -13,7 +13,7 @@ from .config import Settings
 from .service import ApiError, Service
 from .storage import Storage
 
-_KEY_RE = re.compile(r"LGEN(?:-[0-9A-Za-z]{4}){4,5}")
+_KEY_RE = re.compile(r"(LGEN|LOUT)(?:-[0-9A-Za-z]{4}){4,5}")
 MAX_BODY = 16 * 1024
 
 
@@ -21,7 +21,7 @@ class RedactFilter(logging.Filter):
     """Never let a raw license key reach the logs."""
 
     def filter(self, record: logging.LogRecord) -> bool:
-        record.msg = _KEY_RE.sub("LGEN-****", str(record.getMessage()))
+        record.msg = _KEY_RE.sub(lambda m: m.group(1) + "-****", str(record.getMessage()))
         record.args = ()
         return True
 

@@ -64,7 +64,7 @@ def test_full_lifecycle(live, tmp_path):
     admin(d, "generate", "--count", "2", "--plan", "week", "--notes", "e2e", "--out", str(csv_path))
     rows = list(csv.DictReader(open(csv_path)))
     key, lid = rows[0]["key"], rows[0]["id"]
-    assert key.startswith("LGEN-") and len(rows) == 2
+    assert key.startswith("LOUT-") and len(rows) == 2
     assert key not in admin(d, "show", lid) and key not in admin(d, "list")   # raw key not retrievable later
     admin(d, "announce", "--id", "hello", "--title", "Welcome", "--body", "hi")
     admin(d, "release", "--latest", "1.2.0", "--min-supported", "1.0.0", "--url", "https://example.com/dl")

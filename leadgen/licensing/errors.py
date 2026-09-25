@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 MESSAGES = {
-    "bad_key_format": "That license key doesn't look right. Check it for typos (keys look like LGEN-XXXX-XXXX-XXXX-XXXX-XXXX).",
+    "bad_key_format": "That license key doesn't look right. Check it for typos (keys look like LOUT-XXXX-XXXX-XXXX-XXXX-XXXX).",
     "key_not_found": "That license key was not recognised. Check it for typos or contact support.",
     "key_already_used": "This license key has already been used on another computer. Each key works on one computer only.",
     "revoked": "This license has been revoked. Please contact support.",

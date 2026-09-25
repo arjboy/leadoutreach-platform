@@ -16,7 +16,7 @@ from ..widgets import button, label, set_prop
 from ..widgets.sidebar import Wordmark
 from ..widgets.usage_toggle import UsageSharingToggle
 
-KEY_CHARS = 24                     # LGEN + 4 groups of 4 + 4 checksum characters
+KEY_CHARS = 24                     # LOUT (or older LGEN) + 4 groups of 4 + 4 checksum characters
 SUCCESS_DELAY_MS = 1400
 
 ERROR_TEXT = {
@@ -147,7 +147,7 @@ class KeyEdit(QLineEdit):
     def __init__(self) -> None:
         super().__init__()
         self.setMaxLength(96)
-        self.setPlaceholderText("LGEN-XXXX-XXXX-XXXX-XXXX-XXXX")
+        self.setPlaceholderText("LOUT-XXXX-XXXX-XXXX-XXXX-XXXX")
         f = QFont("Consolas")
         f.setStyleHint(QFont.StyleHint.Monospace)
         f.setPixelSize(16)

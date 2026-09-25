@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import threading
 import time
 from dataclasses import dataclass, field
 
@@ -13,7 +14,8 @@ from .store import LicenseStore
 from .token import TokenPayload, parse_token, verify_token
 
 CLOCK_TOLERANCE = 900.0            # seconds the clock may appear to go backwards
-HEARTBEAT_INTERVAL = 6 * 3600      # refresh at launch and about every 6 hours
+HEARTBEAT_INTERVAL = 6 * 3600      # a token older than this is flagged needs_online_check (offline grace is unchanged)
+ANNOUNCEMENT_MIN_GAP = 30.0        # refresh_announcements() calls the server at most this often
 SERVER_CODES = {"bad_key_format", "bad_request", "bad_token", "key_not_found", "key_already_used", "revoked",
                 "expired", "machine_mismatch", "no_transfers_left", "rate_limited", "server_error"}
 DENY_CODES = {"revoked", "expired", "machine_mismatch", "key_already_used", "bad_token"}
@@ -87,7 +89,7 @@ class LicenseClient:
     def __init__(self, store: LicenseStore | None = None, server_url: str | None = None, fingerprint=None,
                  http=None, clock=time.time, app_version: str | None = None, public_key_b64: str | None = None,
                  usage_provider=None, retries: int = 3, backoff: float = 0.5, timeout: float = 15.0,
-                 sleep=time.sleep):
+                 sleep=time.sleep, monotonic=time.monotonic):
         self.store = store or LicenseStore()
         self._server_url = server_url
         self._fp = fingerprint
@@ -99,6 +101,10 @@ class LicenseClient:
         self._pub = public_key_b64
         self.usage_provider = usage_provider
         self.retries, self.backoff, self.timeout, self.sleep = retries, backoff, timeout, sleep
+        self.monotonic = monotonic
+        self._ann_lock = threading.Lock()
+        self._last_ann_refresh: float | None = None
+        self.last_announcement_error: str | None = None
 
     # ---- plumbing ----
     @property
@@ -291,6 +297,30 @@ class LicenseClient:
         return t.engine_key or None
 
     # ---- announcements / updates ----
+    def check_interval(self) -> int:
+        """Seconds between background checks: the server's `check_interval_seconds` (bounded 300..86400), else 1 h."""
+        try:
+            v = self.store.meta().get("check_interval_seconds")
+        except Exception:
+            v = None
+        return updates.clamp_interval(v) if isinstance(v, (int, float)) and not isinstance(v, bool)             else updates.CHECK_DEFAULT
+
+    def refresh_announcements(self, force: bool = False) -> list[dict]:
+        """Light on-demand check (e.g. when the notification bell opens): reuses /v1/validate, at most once per
+        ANNOUNCEMENT_MIN_GAP seconds (a rate-limited call just returns the cached list). Without `force` it is also
+        skipped while the last check is younger than the server's check interval. Never raises; the error code (or
+        None) is left in `last_announcement_error`."""
+        now = self.monotonic()
+        with self._ann_lock:
+            last = self._last_ann_refresh
+            gap = ANNOUNCEMENT_MIN_GAP if force else max(ANNOUNCEMENT_MIN_GAP, self.check_interval())
+            if last is not None and now - last < gap:
+                return self.get_announcements()
+            self._last_ann_refresh = now
+        _, err = self.refresh_safe()
+        self.last_announcement_error = err
+        return self.get_announcements()
+
     def get_announcements(self) -> list[dict]:
         st = self.status()
         return updates.get_announcements(self.store, self.app_version, st.plan, self.clock())

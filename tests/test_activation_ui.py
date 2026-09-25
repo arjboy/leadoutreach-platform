@@ -83,7 +83,7 @@ def fast(monkeypatch):
 
 
 def test_good_key_is_valid_for_the_client_checksum():
-    assert normalize_key(GOOD) == GOOD and set(GOOD.replace("-", "")) <= set(ALPHABET) | set("LGEN")
+    assert normalize_key(GOOD) == GOOD and set(GOOD.replace("-", "")) <= set(ALPHABET) | set("LGEN") | set("LOUT")
 
 
 # ---- formatting / paste / validation -------------------------------------------------------------

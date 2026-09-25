@@ -4,18 +4,19 @@ from __future__ import annotations
 import random
 import threading
 
-from .client import HEARTBEAT_INTERVAL, LicenseClient, LicenseStatus
+from .client import LicenseClient, LicenseStatus
 
 RETRY_AFTER_FAILURE = 15 * 60
 
 
 class BackgroundRefresher:
-    """Calls client.refresh_safe() at start, then about every 6 h (sooner after a network failure).
+    """Calls client.refresh_safe() at start, then every client.check_interval() seconds (server-set, default 1 h,
+    jittered +-10%; sooner after a network failure). `interval` overrides it (tests).
 
     on_status(status, error_code) is called from the worker thread; marshal to the UI thread yourself.
     """
 
-    def __init__(self, client: LicenseClient, on_status=None, interval: float = HEARTBEAT_INTERVAL,
+    def __init__(self, client: LicenseClient, on_status=None, interval: float | None = None,
                  retry: float = RETRY_AFTER_FAILURE, jitter: float = 0.1):
         self.client, self.on_status = client, on_status
         self.interval, self.retry, self.jitter = interval, retry, jitter
@@ -48,7 +49,8 @@ class BackgroundRefresher:
     def _run(self) -> None:
         while not self._stop.is_set():
             _, err = self.refresh_now()
-            wait = self.retry if err in ("network", "server_error", "rate_limited") else self.interval
+            base = self.interval if self.interval is not None else self.client.check_interval()
+            wait = self.retry if err in ("network", "server_error", "rate_limited") else base
             wait *= 1 + random.uniform(-self.jitter, self.jitter)
             if self._stop.wait(wait):
                 break

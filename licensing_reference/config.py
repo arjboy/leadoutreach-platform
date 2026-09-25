@@ -29,6 +29,7 @@ class Settings:
     rate_key_per_min: int = 10
     fail_lock_per_hour: int = 20
     trust_proxy: bool = False
+    check_interval_seconds: int = 3600   # sent to clients; they clamp it to 300..86400
     features: list = field(default_factory=lambda: list(FEATURES))
 
     @classmethod

@@ -7,6 +7,16 @@ from dataclasses import dataclass
 from .store import LicenseStore
 
 
+CHECK_MIN, CHECK_MAX, CHECK_DEFAULT = 300, 86400, 3600   # seconds between license/announcement checks
+
+
+def clamp_interval(v) -> int:
+    try:
+        return int(min(CHECK_MAX, max(CHECK_MIN, round(float(v)))))
+    except (TypeError, ValueError, OverflowError):
+        return CHECK_DEFAULT
+
+
 def ver_tuple(v) -> tuple:
     try:
         return tuple(int(x) for x in str(v).split("."))
@@ -69,6 +79,9 @@ def store_response_extras(store: LicenseStore, data: dict, now: float) -> None:
                 extra[dst] = v
     if isinstance(data.get("transfers_remaining"), int) and not isinstance(data.get("transfers_remaining"), bool):
         extra["transfers_remaining"] = max(0, data["transfers_remaining"])
+    ci = data.get("check_interval_seconds")
+    if isinstance(ci, (int, float)) and not isinstance(ci, bool):
+        extra["check_interval_seconds"] = clamp_interval(ci)
     store.update_meta(announcements=anns, release=rel, server_time=data.get("server_time"), fetched_at=now, **extra)
 
 
