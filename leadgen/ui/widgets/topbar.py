@@ -81,7 +81,7 @@ class TopBar(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setFixedHeight(56)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(24, 0, 16, 0)
+        lay.setContentsMargins(24, 0, 0, 0)
         lay.setSpacing(8)
         from .project import ProjectSwitcher
 
@@ -134,6 +134,11 @@ class TopBar(QWidget):
         self.user.clicked.connect(self.settingsRequested.emit)
         self.user.setToolTip("Profile and settings")
         lay.addWidget(self.user)
+        lay.addSpacing(10)
+        from .window_chrome import WindowControls
+
+        self.controls = WindowControls(height=56)   # frameless window: minimize / maximize / close live here
+        lay.addWidget(self.controls)
         self.set_theme_mode("system")
 
     @property

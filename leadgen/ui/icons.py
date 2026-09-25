@@ -42,7 +42,10 @@ PATHS: dict[str, str] = {
     "x": '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
     "check": '<path d="M20 6 9 17l-5-5"/>',
     "plus": '<path d="M5 12h14"/><path d="M12 5v14"/>',
-    "minus": '<path d="M5 12h14"/>',
+    "win-maximize": '<rect width="16" height="16" x="4" y="4" rx="1"/>',
+    "win-restore": '<rect width="12" height="12" x="4" y="8" rx="1"/>'
+                   '<path d="M8 8V5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-3"/>',
+    "minus":'<path d="M5 12h14"/>',
     "upload": '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
     "download": '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>',
     "filter": '<path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z"/>',
