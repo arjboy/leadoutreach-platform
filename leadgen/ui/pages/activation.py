@@ -343,6 +343,7 @@ class ActivationPage(QWidget):
     def _set_status(self, text: str = "", role: str | None = None, retry: bool = False, busy: bool = False) -> None:
         self._status_role = role
         self.status.setText(text)
+        self.status.setAccessibleName(text or "Activation status")  # UIA / screen readers read the actual message
         self.status.setStyleSheet(f"color: {theme.hex_(role)};" if role else "")
         self.status_icon.setVisible(bool(role) and not busy)
         self.retry_btn.setVisible(retry)

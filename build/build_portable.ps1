@@ -64,6 +64,10 @@ New-Item -ItemType Directory -Force $work | Out-Null
 if (Test-Path (Join-Path $dist "LeadOutreach")) { Remove-Item -Recurse -Force (Join-Path $dist "LeadOutreach") }
 New-Item -ItemType Directory -Force $dist | Out-Null
 
+# --- Gmail discovery document only (static_discovery); the other ~500 Google API documents are not bundled
+$gmailDoc = (& $py -c "import googleapiclient,os;print(os.path.join(os.path.dirname(googleapiclient.__file__),'discovery_cache','documents','gmail.v1.json'))").Trim()
+if (-not (Test-Path $gmailDoc)) { throw "gmail.v1.json discovery document not found: $gmailDoc" }
+
 # --- icon
 $ico = Join-Path $root "leadgen\resources\brand\app.ico"
 if (-not (Test-Path $ico)) { throw "brand icon missing: $ico" }
@@ -117,7 +121,7 @@ $hook | Set-Content -Encoding UTF8 (Join-Path $work "rthook_channel.py")
   --add-data "$root\leadgen\resources;leadgen\resources" `
   --collect-submodules leadgen --exclude-module pytest --exclude-module tests `
   --collect-submodules selenium --collect-submodules keyring --collect-submodules google_auth_oauthlib `
-  --collect-submodules googleapiclient --collect-data googleapiclient --collect-submodules google.oauth2 `
+  --collect-submodules googleapiclient --add-data "$gmailDoc;googleapiclient\discovery_cache\documents" --collect-submodules google.oauth2 `
   --collect-submodules google.auth --collect-submodules segno --collect-submodules bs4 `
   --hidden-import keyring.backends.Windows --hidden-import selenium.webdriver.chrome.webdriver `
   --hidden-import selenium.webdriver.chrome.service --hidden-import selenium.webdriver.chrome.options `
@@ -156,6 +160,9 @@ esources in the bundle to place oauth_client.json" }
 Copy-Item (Join-Path $root "THIRD_PARTY_NOTICES.md") $out -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $root "README.md") $out -ErrorAction SilentlyContinue
 @{ channel = $Channel; version = $version } | ConvertTo-Json | Set-Content -Encoding UTF8 (Join-Path $out "channel.json")
+
+# --- keep only Gmail's discovery document (PyInstaller's googleapiclient hook bundles ~600 others)
+Get-ChildItem (Join-Path $out "_internal\googleapiclient\discovery_cache\documents") -Filter *.json -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne "gmail.v1.json" } | Remove-Item -Force
 
 # --- optional signing (off unless LEADGEN_SIGN_THUMBPRINT is set)
 if ($env:LEADGEN_SIGN_THUMBPRINT) {

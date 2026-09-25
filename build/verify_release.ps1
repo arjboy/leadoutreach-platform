@@ -46,13 +46,13 @@ function Fresh($n) { $d = Join-Path $tmp $n; robocopy $src $d /E /XD data engine
 $drive = Join-Path $PSScriptRoot "ui_drive.ps1"
 $a = Fresh "a"
 $o = (& powershell -NoProfile -File $drive -Exe (Join-Path $a "LeadOutreach.exe") -Key "LGEN-AAAA-BBBB-CCCC-DDDD-EEEE" | Out-String)
-Check ($o -match "window: 'Activate LeadOutreach'") "fresh copy shows the activation prompt"
-Check ($o -match "doesn't look right") "garbage key refused with a plain-language message"
+Check ($o -match "text: Activate LeadOutreach") "fresh copy shows the activation page (heading 'Activate LeadOutreach' in the main window)"
+Check ($o -match "That license key isn't valid\. Check it for typos, or contact support\.") "garbage key refused with a plain-language message"
 $b = Fresh "b"
 $env:LEADGEN_CHANNEL = "dev"; $env:LEADGEN_DEV_BUILD = "1"; $env:LEADGEN_LICENSE_PUBKEY = "AAAA"; $env:LEADGEN_MANIFEST_PUBKEY = "AAAA"
 $o = (& powershell -NoProfile -File $drive -Exe (Join-Path $b "LeadOutreach.exe") | Out-String)
 $env:LEADGEN_CHANNEL = $null; $env:LEADGEN_DEV_BUILD = $null; $env:LEADGEN_LICENSE_PUBKEY = $null; $env:LEADGEN_MANIFEST_PUBKEY = $null
-Check ($o -match "window: 'Activate LeadOutreach'") "env vars (CHANNEL=dev, DEV_BUILD, pubkeys) cannot switch a release exe to dev"
+Check ($o -match "text: Activate LeadOutreach") "env vars (CHANNEL=dev, DEV_BUILD, pubkeys) cannot switch a release exe to dev"
 $c = Fresh "c"
 $fs = [IO.File]::Open((Join-Path $c "LeadOutreach.exe"), "Append"); $fs.WriteByte(0); $fs.Close()
 $o = (& powershell -NoProfile -File $drive -Exe (Join-Path $c "LeadOutreach.exe") | Out-String)
