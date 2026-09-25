@@ -1,6 +1,7 @@
 import { handleAdmin } from "./admin";
 import { handlePublic } from "./public";
 import { cleanup } from "./ratelimit";
+import { handleSite } from "./site";
 import type { Env } from "./types";
 
 const CSP =
@@ -55,7 +56,13 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
       const res = await env.ASSETS.fetch(new Request(assetUrl, { method: req.method }));
       return secure(res);
     }
-    if (p === "/" || p === "/healthz") {
+    if (p === "/site.css") {
+      const res = await env.ASSETS.fetch(new Request(new URL("/site.css", url.origin), { method: "GET" }));
+      return secure(res);
+    }
+    const site = handleSite(req, env, p);
+    if (site) return secure(site);
+    if (p === "/healthz") {
       return new Response(JSON.stringify({ ok: true, service: "leadgen-license" }), {
         headers: { "content-type": "application/json", "cache-control": "no-store" },
       });
