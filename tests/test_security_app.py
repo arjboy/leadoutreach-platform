@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from .test_f2_ui import ctx, pump, qapp  # noqa: F401  (offscreen QApplication + AppContext fixtures)
+from .test_f2_ui import ctx, pump, qapp, wait_for  # noqa: F401  (offscreen QApplication + AppContext fixtures)
 
 EVIL = '<img src="file:///C:/Windows/win.ini"><h1>OWNED</h1><a href="http://evil">click</a>'
 
@@ -31,7 +31,7 @@ def test_leads_table_tooltip_for_a_hostile_name_is_not_rich(qapp, ctx):
     ctx.repo.upsert_lead({"name": EVIL, "phone": "9820000001", "phone_norm": "919820000001", "address": EVIL})
     m = leads_model.LeadsModel(ctx)
     m.refresh()
-    pump(300)
+    wait_for(lambda: m.rowCount() == 1)
     assert m.rowCount() == 1
     keys = [c.key for c in leads_model.COLUMNS]
     tip = m.data(m.index(0, keys.index("name")), Qt.ItemDataRole.ToolTipRole)
