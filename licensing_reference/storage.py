@@ -21,7 +21,9 @@ CREATE TABLE IF NOT EXISTS licenses(
   last_ip TEXT,
   stats_opt_in INTEGER NOT NULL DEFAULT 0,
   usage_json TEXT,
-  notes TEXT
+  notes TEXT,
+  transfers_remaining INTEGER NOT NULL DEFAULT 1,
+  transfers_used INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS activation_log(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -52,6 +54,11 @@ class Storage:
         self._db.row_factory = sqlite3.Row
         self._lock = threading.RLock()
         self._db.executescript(SCHEMA)
+        cols = {r["name"] for r in self._db.execute("PRAGMA table_info(licenses)").fetchall()}
+        if "transfers_remaining" not in cols:  # databases created before deregistration existed
+            self._db.execute("ALTER TABLE licenses ADD COLUMN transfers_remaining INTEGER NOT NULL DEFAULT 1")
+            self._db.execute("ALTER TABLE licenses ADD COLUMN transfers_used INTEGER NOT NULL DEFAULT 0")
+            self._db.execute("UPDATE licenses SET transfers_remaining = 0 WHERE plan = 'week'")
 
     def close(self):
         self._db.close()
@@ -69,11 +76,14 @@ class Storage:
         with self._lock:
             return self._db.execute(sql, args).rowcount
 
-    def insert_license(self, key_hash, plan, redeem_by, notes, now) -> int:
+    def insert_license(self, key_hash, plan, redeem_by, notes, now, transfers=None) -> int:
+        if transfers is None:
+            transfers = 0 if plan == "week" else 1
         with self._lock:
             cur = self._db.execute(
-                "INSERT INTO licenses(key_hash,plan,status,redeem_by,created_at,notes) VALUES(?,?,?,?,?,?)",
-                (key_hash, plan, "unused", redeem_by, now, notes))
+                "INSERT INTO licenses(key_hash,plan,status,redeem_by,created_at,notes,transfers_remaining) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (key_hash, plan, "unused", redeem_by, now, notes, transfers))
             return cur.lastrowid
 
     def log(self, license_id, ts, event, machine_hash, ip, app_version, result):

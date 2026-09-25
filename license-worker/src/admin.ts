@@ -124,6 +124,8 @@ async function generate(c: AC) {
   const customerEmail = optEmail(b.customer_email);
   const note = optStr(b.note, 500, "note");
   const wantEmail = b.email === true;
+  const transfers = b.transfers === undefined || b.transfers === null ? (plan === "week" ? 0 : 1) : b.transfers;
+  if (!Number.isInteger(transfers) || transfers < 0 || transfers > 100) throw bad("transfers must be an integer 0-100");
   const batchId = newId("batch");
 
   const rows: { id: string; key: string; hash: string; to: string | null }[] = [];
@@ -138,12 +140,12 @@ async function generate(c: AC) {
   }
   const ins = rows.map((r) =>
     c.env.DB.prepare(
-      `INSERT INTO licenses (id, key_hash, key_hint, plan, status, redeem_by, created_at, customer_name, customer_email, notes, batch_id)
-       VALUES (?1,?2,?3,?4,'unused',?5,?6,?7,?8,?9,?10)`,
-    ).bind(r.id, r.hash, r.key.slice(-4), plan, redeemBy, c.now, customerName, r.to, note, batchId),
+      `INSERT INTO licenses (id, key_hash, key_hint, plan, status, redeem_by, created_at, customer_name, customer_email, notes, batch_id, transfers_remaining)
+       VALUES (?1,?2,?3,?4,'unused',?5,?6,?7,?8,?9,?10,?11)`,
+    ).bind(r.id, r.hash, r.key.slice(-4), plan, redeemBy, c.now, customerName, r.to, note, batchId, transfers),
   );
   for (let i = 0; i < ins.length; i += 50) await c.env.DB.batch(ins.slice(i, i + 50));
-  await audit(c, "generate_keys", batchId, { count, plan, redeem_by: redeemBy, emailed: wantEmail });
+  await audit(c, "generate_keys", batchId, { count, plan, redeem_by: redeemBy, transfers, emailed: wantEmail });
 
   const keys = [];
   for (const r of rows) {
@@ -152,6 +154,7 @@ async function generate(c: AC) {
       key: r.key,
       plan,
       redeem_by: redeemBy,
+      transfers,
       customer_email: r.to,
     };
     if (wantEmail) {
@@ -289,6 +292,16 @@ async function resetDevice(c: AC, id: string) {
   ]);
   await audit(c, "reset_device", id, { was_status: l.status, machine: l.machine_hash ? l.machine_hash.slice(0, 10) : null });
   return json({ ok: true });
+}
+
+async function setTransfers(c: AC, id: string) {
+  const l = await getLicense(c.env, id);
+  const b = await body(c.req);
+  const v = b.value;
+  if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > 100) throw bad("value must be an integer 0-100");
+  await c.env.DB.prepare("UPDATE licenses SET transfers_remaining = ?2 WHERE id = ?1").bind(id, v).run();
+  await audit(c, "set_transfers", id, { was: l.transfers_remaining, now: v });
+  return json({ ok: true, transfers_remaining: v, transfers_used: l.transfers_used });
 }
 
 async function extend(c: AC, id: string) {
@@ -493,6 +506,8 @@ async function route(c: AC, path: string): Promise<Response> {
           return unrevoke(c, id);
         case "reset-device":
           return resetDevice(c, id);
+        case "transfers":
+          return setTransfers(c, id);
         case "extend":
           return extend(c, id);
         case "email":

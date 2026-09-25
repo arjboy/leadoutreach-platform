@@ -14,7 +14,7 @@ from .token import TokenPayload, parse_token, verify_token
 CLOCK_TOLERANCE = 900.0            # seconds the clock may appear to go backwards
 HEARTBEAT_INTERVAL = 6 * 3600      # refresh at launch and about every 6 hours
 SERVER_CODES = {"bad_key_format", "bad_request", "bad_token", "key_not_found", "key_already_used", "revoked",
-                "expired", "machine_mismatch", "rate_limited", "server_error"}
+                "expired", "machine_mismatch", "no_transfers_left", "rate_limited", "server_error"}
 DENY_CODES = {"revoked", "expired", "machine_mismatch", "key_already_used", "bad_token"}
 
 
@@ -172,6 +172,46 @@ class LicenseClient:
         usage.after_heartbeat(self.store, now)
         return self.status()
 
+    def sign_out(self) -> None:
+        """Local-only sign-out: forget the stored license/token and cached announcements. No server call, so the
+        key stays bound to this computer and can be re-entered here. Never touches user leads/data. Safe to call
+        when already signed out."""
+        self.store.clear_all()
+
+    def deregister(self) -> int | None:
+        """Release this computer's binding on the server (uses one transfer), then sign out locally.
+
+        Returns the transfers remaining after the release, or None when there was nothing to release (already
+        signed out, or the server says the key is no longer bound to this computer). Raises LicenseError with
+        code 'no_transfers_left', 'network', 'revoked', 'expired' (or another plain-language code); on any error the
+        local license is left untouched so the user can retry or sign out locally."""
+        try:
+            stored = self.store.load()
+        except LicenseError:
+            stored = None  # damaged local file: nothing usable to release
+            self.store.clear_all()
+        if stored is None or not stored.token:
+            self.store.clear_all()
+            return None
+        fp = self.fingerprint()
+        try:
+            data = self._post("/v1/deactivate", {"token": stored.token, "machine": fp.as_machine(),
+                                                  "app_version": self.app_version})
+        except LicenseError as e:
+            if e.code in ("machine_mismatch", "bad_token"):
+                # Not bound to this computer any more: nothing to release, just finish signing out.
+                self.store.clear_all()
+                return None
+            if e.code == "revoked":
+                raise LicenseError("revoked", "This license has been revoked, so it can't be moved to another "
+                                              "computer. Please contact support.")
+            if e.code == "expired":
+                raise LicenseError("expired", "This license has expired, so it can't be moved to another computer.")
+            raise
+        left = data.get("transfers_remaining")
+        self.store.clear_all()
+        return left if isinstance(left, int) and not isinstance(left, bool) else 0
+
     def refresh_safe(self) -> tuple[LicenseStatus, str | None]:
         """Like refresh() but never raises: returns (status, error_code or None)."""
         try:
@@ -260,3 +300,11 @@ def refresh() -> LicenseStatus:
 
 def status() -> LicenseStatus:
     return get_client().status()
+
+
+def sign_out() -> None:
+    get_client().sign_out()
+
+
+def deregister() -> int | None:
+    return get_client().deregister()

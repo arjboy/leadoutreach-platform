@@ -38,9 +38,26 @@ cannot even be brute-forced offline.
 | use | app verifies the token locally (Ed25519, embedded public key), checks it matches this machine |
 | heartbeat | `/v1/validate` at launch and about every 6 h refreshes the token, delivers announcements and release info |
 | offline | the token is valid for 7 days (grace) after the last successful heartbeat, then the app asks to go online |
-| second machine | 403 `key_already_used`; there is no customer-facing deactivate |
+| second machine | 403 `key_already_used` until the first machine deregisters (below) |
+| deregister | customer-initiated `POST /v1/deactivate`: releases the binding, spends one transfer, keeps the term clock |
 | support case | admin **reset-device** frees the binding; audit-logged; the term clock is NOT restarted |
 | revoke | takes effect at the next heartbeat (max ~6 h online); offline it lasts until the token's 7-day grace ends |
+
+### Transfers (moving a key to another computer)
+
+- Keys stay single-device. Every key has a number of **transfers**: 1 for year and lifetime keys, 0 for
+  week (trial) keys by default; you can set it when generating keys and change it later per license in the
+  dashboard ("Adjust transfers"). Each deregistration spends one.
+- **Sign out** (`LicenseClient.sign_out()`) only forgets the license on this PC. The key stays bound to this PC and can
+  be entered here again. It uses no transfer and does no network call.
+- **Deregister** (`LicenseClient.deregister()`) tells the server to release the key, then signs out locally and returns
+  the transfers left. Then the key can be activated on another computer. The term clock is NOT restarted: the new
+  computer gets whatever time is left. The old computer is refused from then on.
+- Errors are plain-language: `no_transfers_left`, `network`, `revoked`, `expired`. On any error the local license is
+  kept. Neither call touches the user's leads or other data; only the license, cached announcements and dismissals are removed.
+- Honest caveat: once released, the key is not tied to anyone. Whoever has the key text can activate it first, until
+  it is bound again. Customers should therefore deregister only when they are actually moving to another computer, and
+  should keep the key private. Revoked or expired licenses cannot be transferred.
 
 "The key expires once used" is implemented as **single redemption**: after first activation the key can
 never bind a second machine; it then lives out its term.
@@ -93,6 +110,9 @@ guard.require_license()                    # startup; LicenseError has a plain-l
 guard.is_licensed(); guard.feature_enabled("scheduler"); guard.checkpoint("send-run")
 st = client.get_client().status()          # LicenseStatus: valid, reason, plan, expires_at, days_left,
                                            #   offline_grace_left, needs_online_check, features, summary()
+client.get_client().sign_out()                # local only: forget this license on this PC
+client.get_client().deregister()             # release the key on the server (spends a transfer), then sign out;
+                                           #   returns transfers left; LicenseError: no_transfers_left, network, revoked, expired
 client.get_client().activate("LGEN-...")   # raises LicenseError(code) : bad_key_format, key_not_found,
                                            #   key_already_used, revoked, expired, network, rate_limited, ...
 BackgroundRefresher(client.get_client(), on_status=cb).start()   # heartbeat thread, no Qt

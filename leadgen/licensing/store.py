@@ -159,6 +159,23 @@ class LicenseStore:
             except FileNotFoundError:
                 pass
 
+    # Cached, license-related metadata only. Never touches user leads/data (those live elsewhere).
+    LICENSE_META_KEYS = ("announcements", "release", "dismissed", "server_time", "fetched_at",
+                         "last_heartbeat", "launches_since_last", "launch_days")
+
+    def clear_all(self) -> None:
+        """Remove the stored license/token and cached announcements, release info and dismissals.
+        Safe to call when nothing is stored. The monotonic-clock mirror is kept on purpose."""
+        with self._lock:
+            self.clear()
+            m = self.meta()
+            if any(k in m for k in self.LICENSE_META_KEYS):
+                for k in self.LICENSE_META_KEYS:
+                    m.pop(k, None)
+                tmp = self.meta_path.with_suffix(".tmp")
+                tmp.write_text(json.dumps(m), encoding="utf-8")
+                os.replace(tmp, self.meta_path)
+
     # ---- monotonic clock guard ----
     def last_seen(self) -> float:
         with self._lock:

@@ -48,6 +48,8 @@ export interface LicenseRow {
   batch_id: string | null;
   emailed_at: number | null;
   emailed_to: string | null;
+  transfers_remaining: number;
+  transfers_used: number;
 }
 
 export interface Machine {

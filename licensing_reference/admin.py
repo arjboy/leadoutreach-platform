@@ -34,6 +34,7 @@ def main(argv=None) -> int:
     g.add_argument("--plan", default="year", choices=["week", "year", "lifetime"])
     g.add_argument("--notes", default="")
     g.add_argument("--redeem-by-days", type=int)
+    g.add_argument("--transfers", type=int, help="allowed customer transfers (default: week 0, year/lifetime 1)")
     g.add_argument("--out", help="write CSV to this file instead of stdout")
     ls = sub.add_parser("list")
     ls.add_argument("--status")
@@ -41,6 +42,7 @@ def main(argv=None) -> int:
     for name in ("revoke", "reset-device"):
         p = sub.add_parser(name); p.add_argument("id", type=int); p.add_argument("--reason", default="")
     ex = sub.add_parser("extend"); ex.add_argument("id", type=int); ex.add_argument("--days", type=int, required=True)
+    st = sub.add_parser("set-transfers"); st.add_argument("id", type=int); st.add_argument("value", type=int)
     sub.add_parser("stats")
     an = sub.add_parser("announce"); an.add_argument("--id", required=True); an.add_argument("--title", required=True)
     an.add_argument("--body", default=""); an.add_argument("--level", default="info", choices=["info", "warning", "critical"])
@@ -62,7 +64,7 @@ def main(argv=None) -> int:
     if a.cmd == "generate":
         import time
         rb = int(time.time()) + a.redeem_by_days * 86400 if a.redeem_by_days else None
-        rows = svc.generate(a.count, a.plan, a.notes, rb)
+        rows = svc.generate(a.count, a.plan, a.notes, rb, a.transfers)
         out = open(a.out, "w", newline="") if a.out else sys.stdout
         w = csv.writer(out)
         w.writerow(["id", "key", "plan", "notes"])
@@ -92,6 +94,8 @@ def main(argv=None) -> int:
         svc.reset_device(a.id, a.reason); print("device binding reset (term clock kept; audit-logged)"); return 0
     if a.cmd == "extend":
         svc.extend(a.id, a.days); print("extended"); return 0
+    if a.cmd == "set-transfers":
+        svc.set_transfers(a.id, a.value); print("transfers updated (audit-logged)"); return 0
     if a.cmd == "stats":
         print(json.dumps(svc.stats())); return 0
     if a.cmd == "announce":

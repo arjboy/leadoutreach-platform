@@ -24,12 +24,13 @@ MESSAGES = {
     "revoked": "This license has been revoked. Please contact support.",
     "expired": "This license has expired.",
     "machine_mismatch": "This license is not active on this computer. Please activate again.",
+    "no_transfers_left": "This license has no transfers left. Contact support to move it to another computer.",
     "rate_limited": "Too many requests. Please wait a moment and try again.",
     "server_error": "Something went wrong on the license server. Please try again later.",
 }
 STATUS = {"bad_key_format": 400, "bad_request": 400, "bad_token": 400, "key_not_found": 404,
           "key_already_used": 403, "revoked": 403, "expired": 403, "machine_mismatch": 403,
-          "rate_limited": 429, "server_error": 500}
+          "no_transfers_left": 403, "rate_limited": 429, "server_error": 500}
 
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _PART = re.compile(r"^[a-z_]{1,16}$")
@@ -254,16 +255,67 @@ class Service:
         return self._judge(lic, self.now(), ip, "validate", mh, parts, ver, None, usage,
                            "machine_mismatch", False)
 
+    def deactivate(self, body: dict, ip: str) -> dict:
+        """Customer-initiated release of the machine binding; spends one transfer, keeps the term clock."""
+        self._rate(ip)
+        if not isinstance(body, dict):
+            raise ApiError("bad_request")
+        ver = str(body.get("app_version", ""))[:32]
+        mh, parts = check_machine(body.get("machine"))
+        tok = body.get("token")
+        payload = tokens.verify_token(self.s.signing_key, tok) if isinstance(tok, str) and len(tok) < 4096 else None
+        if not payload or not str(payload.get("license_id", "")).startswith("lic_"):
+            self._fail(ip, "deactivate", None, "bad_token", mh, ver)
+        try:
+            lid = int(payload["license_id"][4:])
+        except ValueError:
+            self._fail(ip, "deactivate", None, "bad_token", mh, ver)
+        lic = self.db.one("SELECT * FROM licenses WHERE id=?", (lid,))
+        if lic is None:
+            self._fail(ip, "deactivate", None, "bad_token", mh, ver)
+        self._key_rate(hashlib.sha256(str(lid).encode()).hexdigest())
+        now = self.now()
+        lic = self._expire(lic, now)
+        if lic["status"] == "revoked":
+            self._fail(ip, "deactivate", lid, "revoked", mh, ver)
+        if lic["status"] == "expired":
+            self._fail(ip, "deactivate", lid, "expired", mh, ver)
+        if lic["status"] != "active" or not machines_match(
+                lic["machine_hash"], json.loads(lic["machine_parts_json"] or "{}"), mh, parts):
+            self._fail(ip, "deactivate", lid, "machine_mismatch", mh, ver)
+        if lic["transfers_remaining"] <= 0:
+            self._fail(ip, "deactivate", lid, "no_transfers_left", mh, ver)
+        n = self.db.x(
+            "UPDATE licenses SET status='unused', machine_hash=NULL, machine_parts_json=NULL, "
+            "transfers_remaining=transfers_remaining-1, transfers_used=transfers_used+1 "
+            "WHERE id=? AND status='active' AND machine_hash=? AND transfers_remaining>0", (lid, lic["machine_hash"]))
+        if n != 1:
+            self._fail(ip, "deactivate", lid, "machine_mismatch", mh, ver)
+        self.db.log(lid, now, "deactivate", mh, ip, ver, "ok")
+        return {"ok": True, "transfers_remaining": lic["transfers_remaining"] - 1}
+
     # ---------- admin (CLI only) ----------
-    def generate(self, count: int, plan: str, notes: str = "", redeem_by: int | None = None) -> list[tuple[int, str]]:
+    def set_transfers(self, lid: int, value: int):
+        if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= 100:
+            raise ValueError("value must be an integer 0-100")
+        lic = self.db.one("SELECT * FROM licenses WHERE id=?", (lid,))
+        if not lic:
+            raise ValueError("no such license")
+        self.db.x("UPDATE licenses SET transfers_remaining=? WHERE id=?", (value, lid))
+        self.db.log(lid, self.now(), "admin_set_transfers", None, "admin", None, f"ok:{lic['transfers_remaining']}->{value}")
+
+    def generate(self, count: int, plan: str, notes: str = "", redeem_by: int | None = None,
+                 transfers: int | None = None) -> list[tuple[int, str]]:
         if plan not in TERM_SECONDS:
             raise ValueError("plan must be week|year|lifetime")
+        if transfers is not None and (not isinstance(transfers, int) or not 0 <= transfers <= 100):
+            raise ValueError("transfers must be an integer 0-100")
         out = []
         for _ in range(count):
             while True:
                 k = keys.generate_key()
                 try:
-                    lid = self.db.insert_license(keys.hash_key(k, self.s.hmac_secret), plan, redeem_by, notes, self.now())
+                    lid = self.db.insert_license(keys.hash_key(k, self.s.hmac_secret), plan, redeem_by, notes, self.now(), transfers)
                     break
                 except Exception:  # hash collision: astronomically unlikely
                     continue

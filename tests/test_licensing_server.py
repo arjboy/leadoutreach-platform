@@ -385,3 +385,65 @@ def test_usage_stored_only_from_whitelisted_counts(env):
     assert validate(env, d["token"], usage=usage).status_code == 200
     stored = json.loads(env.svc.db.one("select usage_json from licenses where id=?", (lid,))["usage_json"])
     assert stored == {"launches_since_last": 3, "leads_total": 1500, "os": "Windows 11", "app_version": "1.0.0"}
+
+
+# ---------- customer-initiated deregistration (transfers) ----------
+def deactivate(env, token, fp=None, **extra):
+    fp = fp or fake_fp(1)
+    return env.http.post("/v1/deactivate", json={"token": token, "machine": fp.as_machine(),
+                                                 "app_version": "1.0.0", **extra})
+
+
+def test_transfer_defaults_and_override(env):
+    rows = {p: env.svc.db.one("select * from licenses where id=?", (env.key(p)[0],)) for p in ("week", "year", "lifetime")}
+    assert [rows[p]["transfers_remaining"] for p in ("week", "year", "lifetime")] == [0, 1, 1]
+    lid = env.svc.generate(1, "week", transfers=3)[0][0]
+    assert env.svc.db.one("select * from licenses where id=?", (lid,))["transfers_remaining"] == 3
+    with pytest.raises(ValueError):
+        env.svc.generate(1, "year", transfers=-1)
+
+
+def test_deactivate_transfer_flow_keeps_term(env):
+    lid, key = env.key("year")
+    d = activate(env, key, fake_fp(1)).json()
+    env.clock.advance(20 * 86400)
+    r = deactivate(env, d["token"], fake_fp(1))
+    assert r.status_code == 200 and r.json() == {"ok": True, "transfers_remaining": 0}
+    row = env.svc.db.one("select * from licenses where id=?", (lid,))
+    assert row["status"] == "unused" and row["machine_hash"] is None and row["transfers_used"] == 1
+    assert code(validate(env, d["token"], fake_fp(1))) == "machine_mismatch"
+    env.clock.advance(86400)
+    b = activate(env, key, fake_fp(2))
+    assert b.status_code == 200 and b.json()["license"]["expires_at"] == d["license"]["expires_at"]
+    assert code(activate(env, key, fake_fp(1))) == "key_already_used"     # old machine locked out after re-bind
+    assert code(deactivate(env, b.json()["token"], fake_fp(2))) == "no_transfers_left"
+    events = [(x["event"], x["result"]) for x in env.svc.db.q("select * from activation_log where license_id=?", (lid,))]
+    assert ("deactivate", "ok") in events and ("deactivate", "no_transfers_left") in events
+
+
+def test_deactivate_refusals(env):
+    _, wk = env.key("week")
+    d = activate(env, wk, fake_fp(1)).json()
+    r = deactivate(env, d["token"], fake_fp(1))
+    assert r.status_code == 403 and code(r) == "no_transfers_left"
+    assert code(deactivate(env, d["token"], fake_fp(2))) == "machine_mismatch"
+    assert code(deactivate(env, "garbage", fake_fp(1))) == "bad_token"
+    assert code(deactivate(env, d["token"], fake_fp(1), machine="x")) == "bad_request"
+    lid, key = env.key("year")
+    y = activate(env, key, fake_fp(1)).json()
+    env.svc.revoke(lid)
+    assert code(deactivate(env, y["token"], fake_fp(1))) == "revoked"
+    lid2, key2 = env.key("year")
+    y2 = activate(env, key2, fake_fp(1)).json()
+    env.clock.advance(400 * 86400)
+    assert code(deactivate(env, y2["token"], fake_fp(1))) == "expired"
+    assert env.svc.db.one("select * from licenses where id=?", (lid2,))["transfers_remaining"] == 1
+
+
+def test_admin_set_transfers_is_logged(env):
+    lid, key = env.key("week")
+    env.svc.set_transfers(lid, 2)
+    assert env.svc.db.one("select * from licenses where id=?", (lid,))["transfers_remaining"] == 2
+    assert any(x["event"] == "admin_set_transfers" for x in env.svc.db.q("select * from activation_log"))
+    with pytest.raises(ValueError):
+        env.svc.set_transfers(lid, 101)

@@ -52,10 +52,13 @@ key_hash = b437257b41c56dfc38e68a16a06c7b48d9b943468c1c4c499cab900004ac6b2b
 - `status` is one of `unused | active | revoked | expired`. `expired` may be materialized lazily:
   whenever a license is loaded, `active` with `expires_at <= now` becomes `expired`.
 - **Single redemption**: the first machine to activate binds the key. Any other machine gets
-  `key_already_used`. There is NO customer-facing deactivate. Only an admin **reset-device**
-  (support case, audit-logged) clears the binding: machine fields are nulled and `status`
+  `key_already_used`. The binding is released only by a customer **deactivate** (section 4.4, limited
+  by `transfers_remaining`) or an admin **reset-device** (support case, audit-logged). Both clear the binding: machine fields are nulled and `status`
   returns to `unused` but `activated_at`/`expires_at` are KEPT, so a re-bind does NOT restart the
   term clock (bind logic: if `activated_at` is already set, keep the existing `expires_at`).
+- **Transfers**: each license has `transfers_remaining` (default 1 for `year`/`lifetime`, 0 for `week`;
+  settable at generation and editable later by an admin) and `transfers_used`. A successful customer
+  deactivate spends one; admin reset-device does not.
 - Admin `extend` adds days to `expires_at` (from `now` if already expired) and revives an
   expired license (`active` if bound, else `unused`). Admin `revoke` sets `revoked`.
 - Features: every plan returns the same feature list by default
@@ -109,7 +112,23 @@ refreshed while the LICENSE is still valid), loads the license by `license_id`, 
 machine differs -> 403 `machine_mismatch`; else issue a fresh token. Invalid/forged token -> 400 `bad_token`.
 The client calls this at launch and roughly every 6 hours while running.
 
-### 4.3 Success response (both endpoints, HTTP 200)
+### 4.2b `POST /v1/deactivate` (customer deregistration)
+
+```json
+{ "token": "LGT1....", "machine": {...as above...}, "app_version": "1.2.3" }
+```
+
+Token signature verified as in validate (expiry ignored). Checks in order: `revoked`->403 `revoked`;
+`expired`->403 `expired`; not `active` or machine differs -> 403 `machine_mismatch`;
+`transfers_remaining <= 0` -> 403 `no_transfers_left`. Otherwise, atomically: decrement
+`transfers_remaining`, increment `transfers_used`, null the machine binding, set `status` back to `unused`,
+mark the device released, KEEP `activated_at`/`expires_at` (no term reset), write an `activation_log`
+event `deactivate`, and return `200 { "ok": true, "transfers_remaining": <n> }`. Rate-limited like validate
+(per IP and per license). Afterwards the same key can be activated on any machine through `/v1/activate`
+(the first activation re-binds; the term clock is not restarted), and the old machine's token stops
+validating (`machine_mismatch`).
+
+### 4.3 Success response (both activate and validate, HTTP 200)
 
 ```json
 {
@@ -143,7 +162,8 @@ HTTP status + uniform body `{ "error": { "code": "<code>", "message": "<plain la
 | `key_already_used`  | 403  | key bound to a different machine                               |
 | `revoked`           | 403  | license revoked                                                |
 | `expired`           | 403  | term ended (or `redeem_by` passed)                             |
-| `machine_mismatch`  | 403  | validate from a machine that is not the bound one              |
+| `machine_mismatch`  | 403  | validate/deactivate from a machine that is not the bound one   |
+| `no_transfers_left` | 403  | deactivate with `transfers_remaining` = 0                      |
 | `rate_limited`      | 429  | too many requests (also `Retry-After` header, seconds)         |
 | `server_error`      | 500  | unexpected server fault                                        |
 
@@ -205,7 +225,7 @@ untrusted, render them escaped, and never store more than these fields.
 - Logs are structured and never contain raw keys (redact `LGEN-...`).
 - Tables (logical): `licenses(id, key_hash unique, plan, status, redeem_by, created_at, activated_at,
   expires_at, machine_hash, machine_parts_json, activation_count, last_seen_at, last_ip,
-  stats_opt_in, usage_json, notes)`, `activation_log(id, license_id, ts, event, machine_hash, ip,
+  stats_opt_in, usage_json, notes, transfers_remaining, transfers_used)`, `activation_log(id, license_id, ts, event, machine_hash, ip,
   app_version, result)`, `announcements(...)`, `release(...)`.
 - Admin (dashboard/CLI, out of contract for the client): generate keys (raw shown once), list/search,
-  show, revoke, reset-device (audit-logged), extend, stats, manage announcements and the release record.
+  show, revoke, reset-device (audit-logged), set transfers (audit-logged), extend, stats, manage announcements and the release record.

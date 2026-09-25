@@ -19,6 +19,7 @@ const ERRORS: Record<string, { status: number; message: string }> = {
   key_already_used: { status: 403, message: "This license key is already in use on another computer." },
   revoked: { status: 403, message: "This license has been revoked." },
   expired: { status: 403, message: "This license has expired." },
+  no_transfers_left: { status: 403, message: "This license has no transfers left. Contact support to move it to another computer." },
   machine_mismatch: { status: 403, message: "This license is not active on this computer." },
   rate_limited: { status: 429, message: "Too many requests. Please try again later." },
   server_error: { status: 500, message: "Unexpected server error." },
@@ -479,11 +480,60 @@ async function handleValidate(req: Request, env: Env): Promise<Response> {
   return buildSuccess(c, { ...lic, machine_hash: eff.id_hash }, eff.parts, appVersion);
 }
 
+async function handleDeactivate(req: Request, env: Env): Promise<Response> {
+  const c = await makeCtx(req, env);
+  await ipGate(c);
+  const body = await readJson(req);
+  const machine = parseMachine(body.machine);
+  const appVersion = parseAppVersion(body.app_version);
+
+  const payload = await verifyToken(env.SIGNING_PRIVATE_KEY, body.token);
+  if (!payload || typeof payload.license_id !== "string" || payload.license_id.length > 64) {
+    await noteFailure(c);
+    throw new Reject("bad_token");
+  }
+  const kw = await hit(env, "key:" + payload.license_id, 60, num(env.RATE_KEY_PER_MIN, 10));
+  if (kw) throw new Reject("rate_limited", kw);
+
+  let lic = await env.DB.prepare("SELECT * FROM licenses WHERE id = ?1").bind(payload.license_id).first<LicenseRow>();
+  if (!lic) {
+    await noteFailure(c);
+    throw new Reject("bad_token");
+  }
+  lic = await refreshStatus(env, lic, c.now);
+  const fail = async (code: string): Promise<never> => {
+    await logEvent(c, lic!.id, "deactivate", machine.id_hash, appVersion, code);
+    throw new Reject(code);
+  };
+  if (lic.status === "revoked") await fail("revoked");
+  if (lic.status === "expired") await fail("expired");
+  if (lic.status !== "active") await fail("machine_mismatch");
+  const stored = lic.machine_parts_json ? JSON.parse(lic.machine_parts_json) : {};
+  if (!machinesMatch(lic.machine_hash, stored, machine.id_hash, machine.parts)) await fail("machine_mismatch");
+  if (lic.transfers_remaining <= 0) await fail("no_transfers_left");
+
+  // Atomic: only one concurrent deactivate can win the decrement. Term clock (activated_at/expires_at) is untouched.
+  const res = await env.DB.prepare(
+    `UPDATE licenses SET machine_hash = NULL, machine_parts_json = NULL, status = 'unused',
+       transfers_remaining = transfers_remaining - 1, transfers_used = transfers_used + 1
+     WHERE id = ?1 AND status = 'active' AND machine_hash = ?2 AND transfers_remaining > 0`,
+  )
+    .bind(lic.id, lic.machine_hash)
+    .run();
+  if (res.meta.changes !== 1) await fail("machine_mismatch");
+  await env.DB.prepare("UPDATE devices SET released_at = ?2 WHERE license_id = ?1 AND released_at IS NULL")
+    .bind(lic.id, c.now)
+    .run();
+  await logEvent(c, lic.id, "deactivate", machine.id_hash, appVersion, "ok");
+  return json({ ok: true, transfers_remaining: lic.transfers_remaining - 1 });
+}
+
 export async function handlePublic(req: Request, env: Env, path: string): Promise<Response> {
   if (req.method !== "POST") return errorResponse("bad_request", { allow: "POST" });
   try {
     if (path === "/v1/activate") return await handleActivate(req, env);
     if (path === "/v1/validate") return await handleValidate(req, env);
+    if (path === "/v1/deactivate") return await handleDeactivate(req, env);
     return errorResponse("bad_request");
   } catch (e) {
     if (e instanceof Reject) {

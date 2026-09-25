@@ -76,6 +76,16 @@ def create_app(settings: Settings, clock=time.time) -> FastAPI:
             logging.getLogger("licensing").exception("validate failed")
             return _err(ApiError("server_error"))
 
+    @app.post("/v1/deactivate")
+    async def deactivate(request: Request):
+        try:
+            return svc.deactivate(await body_of(request), client_ip(request))
+        except ApiError as e:
+            return _err(e)
+        except Exception:
+            logging.getLogger("licensing").exception("deactivate failed")
+            return _err(ApiError("server_error"))
+
     @app.get("/healthz")
     def health():
         return {"ok": True}

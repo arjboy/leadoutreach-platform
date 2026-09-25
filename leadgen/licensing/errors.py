@@ -8,6 +8,7 @@ MESSAGES = {
     "revoked": "This license has been revoked. Please contact support.",
     "expired": "Your license has expired. Please enter a new key to keep using LeadGen.",
     "machine_mismatch": "This license is registered to a different computer. Please activate again or contact support.",
+    "no_transfers_left": "This license has no transfers left, so it can't be moved to another computer. Please contact support.",
     "rate_limited": "Too many attempts. Please wait a few minutes and try again.",
     "network": "Could not reach the license server. Check your internet connection and try again.",
     "clock_tampered": "Your computer's clock looks wrong (it moved backwards). Fix the date and time, then reconnect to the internet.",

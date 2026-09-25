@@ -207,6 +207,7 @@ function licenseTable(rows, reload) {
     { label: "Customer", wrap: true, render: (l) => h("div", null, l.customer_name || h("span", { class: "muted" }, "-"), l.customer_email && h("div", { class: "muted small" }, l.customer_email)) },
     { label: "Last seen", render: (l) => ago(l.last_seen_at) }, { label: "Version", render: (l) => l.app_version || "-" }, { label: "Country", render: (l) => l.last_country || "-" },
     { label: "Term", render: (l) => l.status === "unused" ? (l.redeem_by ? "redeem by " + fmtDate(l.redeem_by) : "not started") : l.expires_at ? fmtDate(l.expires_at) : "never expires" },
+    { label: "Transfers", render: (l) => h("span", { title: "used / remaining" }, fmtNum(l.transfers_used) + " used / " + fmtNum(l.transfers_remaining) + " left") },
     { label: "Emailed", render: (l) => l.emailed_at ? h("span", { class: "badge plain active", title: l.emailed_to || "" }, "sent") : h("span", { class: "muted" }, "-") },
     { label: "", cls: "right", render: (l) => h("div", { class: "row", style: { justifyContent: "flex-end", flexWrap: "nowrap" } }, ...rowActions(l, reload)) },
   ], rows, { empty: "No licenses match. Generate some keys to get started.", onRow: (l) => (location.hash = "#/licenses/" + l.id) });
@@ -227,6 +228,7 @@ function generateDialog(onDone) {
     h("button", { type: "button", class: v === planVal ? "on" : "", role: "radio", "aria-checked": v === planVal ? "true" : "false", onclick: (e) => { planVal = v; seg.querySelectorAll("button").forEach((b) => { b.classList.remove("on"); b.setAttribute("aria-checked", "false"); }); e.currentTarget.classList.add("on"); e.currentTarget.setAttribute("aria-checked", "true"); } }, l)));
   const qty = h("input", { class: "input", type: "number", min: 1, max: 500, value: "1" });
   const redeem = h("input", { class: "input", type: "date" });
+  const transfers = h("input", { class: "input", type: "number", min: 0, max: 100, placeholder: "Default (year/lifetime 1, week 0)" });
   const name = h("input", { class: "input", placeholder: "Optional" });
   const emails = h("textarea", { class: "input", placeholder: "one address per line - each gets its own key", rows: 3 });
   const note = h("input", { class: "input", placeholder: "Optional internal note" });
@@ -237,6 +239,7 @@ function generateDialog(onDone) {
     h("div", { class: "form-grid" },
       h("div", { class: "field" }, h("label", null, "Quantity"), qty),
       h("div", { class: "field" }, h("label", null, "Redeem by (optional)"), redeem, h("span", { class: "hint" }, "Unused keys stop working after this date."))),
+    h("div", { class: "field" }, h("label", null, "Transfers"), transfers, h("span", { class: "hint" }, "How many times the customer may deregister and move the key to another computer. Leave empty for the default.")),
     h("div", { class: "form-grid" },
       h("div", { class: "field" }, h("label", null, "Customer name"), name), h("div", { class: "field" }, h("label", null, "Note"), note)),
     h("div", { class: "field" }, h("label", null, "Recipient e-mails"), emails, h("span", { class: "hint" }, "If filled in, one key is created per address and the quantity above is ignored.")),
@@ -248,6 +251,7 @@ function generateDialog(onDone) {
       const list = emails.value.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
       if (list.length) payload.emails = list; else payload.count = parseInt(qty.value, 10) || 1;
       if (redeem.value) payload.redeem_by = Math.floor(new Date(redeem.value + "T23:59:59").getTime() / 1000);
+      if (transfers.value !== "") payload.transfers = parseInt(transfers.value, 10);
       if (name.value.trim()) payload.customer_name = name.value.trim();
       if (note.value.trim()) payload.note = note.value.trim();
       const r = await api("POST", "/licenses/generate", payload);
@@ -302,6 +306,7 @@ async function viewLicense(id) {
   const actions = [
     h("button", { class: "btn", onclick: () => emailKeyDialog(l, refresh) }, "E-mail key"),
     h("button", { class: "btn", onclick: () => extendDialog(l, refresh) }, "Extend"),
+    h("button", { class: "btn", onclick: () => transfersDialog(l, refresh) }, "Adjust transfers"),
     l.machine_short ? h("button", { class: "btn", onclick: run(async () => { if (await confirmDialog("Reset device?", "Frees the single computer binding so the customer can activate on a new machine. The term clock is NOT restarted. This is recorded in the audit log.", "Reset device")) { await api("POST", `/licenses/${id}/reset-device`); toast("Device binding cleared"); } else throw Object.assign(new Error("cancel"), { status: 401 }); }) }, "Reset device") : null,
     l.status === "revoked" ? h("button", { class: "btn", onclick: run(() => api("POST", `/licenses/${id}/unrevoke`)) }, "Restore") : h("button", { class: "btn danger", onclick: run(async () => { if (await confirmDialog("Revoke license?", "The app stops working on its next check.", "Revoke", true)) await api("POST", `/licenses/${id}/revoke`); else throw Object.assign(new Error("cancel"), { status: 401 }); }) }, "Revoke")];
   main.replaceChildren(pageHead(h("span", null, h("a", { href: "#/licenses", class: "muted", style: { fontWeight: 500 } }, "Licenses / "), h("span", { class: "keybox" }, maskKey(l.key_hint))), null, ...actions));
@@ -315,6 +320,7 @@ async function viewLicense(id) {
         h("dt", null, "Note"), h("dd", null, l.notes || "-"), h("dt", null, "Created"), h("dd", null, fmtDateTime(l.created_at)),
         h("dt", null, "Activated"), h("dd", null, l.activated_at ? fmtDateTime(l.activated_at) : "not yet"),
         h("dt", null, "Expires"), h("dd", null, l.plan === "lifetime" ? "never" : l.expires_at ? fmtDateTime(l.expires_at) + " (" + inDays(l.expires_at) + ")" : l.redeem_by ? "term not started (redeem by " + fmtDate(l.redeem_by) + ")" : "term not started"),
+        h("dt", null, "Transfers"), h("dd", null, fmtNum(l.transfers_used) + " used, " + fmtNum(l.transfers_remaining) + " remaining"),
         h("dt", null, "Activations"), h("dd", null, fmtNum(l.activation_count)), h("dt", null, "E-mailed"), h("dd", null, l.emailed_at ? fmtDateTime(l.emailed_at) + (l.emailed_to ? " to " + l.emailed_to : "") : "no"),
         h("dt", null, "Batch"), h("dd", null, l.batch_id ? h("a", { href: "#/licenses", onclick: () => { licState.batch = l.batch_id; licState.offset = 0; } }, l.batch_id) : "-"))),
     h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", null, "Device"), dev ? h("span", { class: "badge plain active" }, "bound") : h("span", { class: "badge plain" }, "none")),
@@ -344,6 +350,14 @@ async function viewLicense(id) {
       { label: "Released", render: (r) => r.released_at ? fmtDateTime(r.released_at) : "current" }], d.devices)));
 }
 function lastDays(n) { const out = []; const now = Date.now(); for (let i = n - 1; i >= 0; i--) out.push(new Date(now - i * 86400000).toISOString().slice(0, 10)); return out; }
+
+function transfersDialog(l, done) {
+  const v = h("input", { class: "input", type: "number", min: 0, max: 100, value: String(l.transfers_remaining) });
+  dialog({ title: "Adjust transfers", subtitle: `${l.transfers_used} used so far`,
+    body: h("div", null, h("div", { class: "field" }, h("label", null, "Transfers remaining"), v),
+      h("p", { class: "muted small" }, "A transfer lets the customer deregister this key from their computer and activate it on another. The term clock is never restarted. Changes are audit-logged.")),
+    actions: [{ label: "Cancel", onclick: (c) => c() }, { label: "Save", kind: "primary", onclick: guard(async (c) => { await api("POST", `/licenses/${l.id}/transfers`, { value: parseInt(v.value, 10) }); c(); toast("Transfers updated"); done(); }) }] });
+}
 
 function extendDialog(l, done) {
   const days = h("input", { class: "input", type: "number", min: 1, max: 3650, value: "30" });

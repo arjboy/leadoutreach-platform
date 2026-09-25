@@ -656,3 +656,82 @@ def test_background_refresher_heartbeats_and_stops():
     n = FakeClient.n
     time.sleep(0.15)
     assert FakeClient.n == n
+
+
+# ---------- sign_out / deregister ----------
+def _leads_file(c):
+    p = c.store.dir / "leads.db"
+    p.write_text("user data")
+    return p
+
+
+def test_sign_out_is_local_only_and_idempotent(env):
+    lid, key = env.key("year")
+    c = env.client(fake_fp(1))
+    assert c.activate(key).valid
+    c.store.dismiss_announcement("x")
+    leads = _leads_file(c)
+    c.sign_out()
+    assert c.status().reason == "not_activated"
+    assert "dismissed" not in c.store.meta() and "announcements" not in c.store.meta()
+    assert leads.read_text() == "user data"
+    row = env.svc.db.one("select * from licenses where id=?", (lid,))
+    assert row["status"] == "active" and row["transfers_remaining"] == 1      # server untouched: still bound here
+    with pytest.raises(LicenseError) as e:
+        env.client(fake_fp(2), name="other").activate(key)
+    assert e.value.code == "key_already_used"
+    c.sign_out()                                                                # already signed out: no error
+    assert c.activate(key).valid                                               # same PC can re-enter the key
+
+
+def test_deregister_releases_then_new_machine_activates(env):
+    lid, key = env.key("year")
+    a = env.client(fake_fp(1), name="a")
+    st = a.activate(key)
+    leads = _leads_file(a)
+    env.clock.advance(3 * DAY)
+    assert a.deregister() == 0
+    assert a.status().reason == "not_activated" and leads.read_text() == "user data"
+    b = env.client(fake_fp(2), name="b")
+    stb = b.activate(key)
+    assert stb.valid and stb.expires_at == st.expires_at                       # term not restarted
+    assert a.deregister() is None                                              # already signed out: safe no-op
+    with pytest.raises(LicenseError) as e:
+        env.client(fake_fp(1), name="a2").activate(key)
+    assert e.value.code == "key_already_used"
+    with pytest.raises(LicenseError) as e:
+        b.deregister()
+    assert e.value.code == "no_transfers_left" and b.status().valid            # local license kept on error
+    assert "transfers left" in e.value.message
+
+
+def test_deregister_errors_are_plain_and_keep_local_license(env):
+    lid, key = env.key("year")
+    c = env.client(fake_fp(1))
+    c.activate(key)
+    real = c.http
+    c.http = lambda url, body, timeout: (_ for _ in ()).throw(OSError("offline"))
+    with pytest.raises(LicenseError) as e:
+        c.deregister()
+    assert e.value.code == "network" and c.status().valid
+    c.http = real
+    env.svc.revoke(lid)
+    with pytest.raises(LicenseError) as e:
+        c.deregister()
+    assert e.value.code == "revoked" and "can't be moved" in e.value.message
+    lid2, key2 = env.key("year")
+    c2 = env.client(fake_fp(1), name="c2")
+    c2.activate(key2)
+    env.clock.advance(400 * DAY)
+    with pytest.raises(LicenseError) as e:
+        c2.deregister()
+    assert e.value.code == "expired"
+
+
+def test_deregister_when_server_already_released_signs_out(env):
+    lid, key = env.key("year")
+    c = env.client(fake_fp(1))
+    c.activate(key)
+    env.svc.reset_device(lid, "admin")
+    assert c.deregister() is None and c.status().reason == "not_activated"
+    assert env.svc.db.one("select * from licenses where id=?", (lid,))["transfers_remaining"] == 1

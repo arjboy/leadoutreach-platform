@@ -75,4 +75,42 @@ except LicenseError as e:
     assert e.code == "revoked", e.code
 assert not c1.status().valid
 print("revoke -> refresh fails with 'revoked'")
+
+# --- sign_out (local only) vs deregister (server release) + transfer flow, on a fresh year key
+yk = admin("POST", "/licenses/generate", {"plan": "year", "count": 1})["keys"][0]
+assert yk["transfers"] == 1
+ya = client("ya", fp(11))
+sta = ya.activate(yk["key"], stats_opt_in=False)
+assert sta.valid and sta.plan == "year"
+ya.sign_out()
+assert ya.status().reason == "not_activated"
+ya.sign_out()  # already signed out: safe
+try:
+    client("yb", fp(12)).activate(yk["key"], stats_opt_in=False)
+    raise SystemExit("sign_out must NOT release the key")
+except LicenseError as e:
+    assert e.code == "key_already_used", e.code
+assert ya.activate(yk["key"], stats_opt_in=False).valid  # same PC re-enters the key
+print("sign_out is local only: key stays bound to this PC")
+assert ya.deregister() == 0
+assert ya.deregister() is None  # already signed out
+yb = client("yb2", fp(12))
+stb = yb.activate(yk["key"], stats_opt_in=False)
+assert stb.valid and stb.expires_at == sta.expires_at, (stb.expires_at, sta.expires_at)
+try:
+    client("ya2", fp(11)).activate(yk["key"], stats_opt_in=False)
+    raise SystemExit("old machine must be refused after re-bind")
+except LicenseError as e:
+    assert e.code == "key_already_used", e.code
+try:
+    yb.deregister()
+    raise SystemExit("second transfer must be refused")
+except LicenseError as e:
+    assert e.code == "no_transfers_left", e.code
+assert yb.status().valid
+ylic = next(x for x in admin("GET", "/licenses?limit=200")["licenses"] if x["key_hint"] == yk["key"][-4:])
+assert ylic["transfers_used"] == 1 and ylic["transfers_remaining"] == 0
+admin("POST", f"/licenses/{ylic['id']}/transfers", {"value": 1})
+assert yb.deregister() == 0
+print("deregister + transfer flow OK (same expiry, old PC refused, exhausted, admin adjust)")
 print("E2E-PY-OK")

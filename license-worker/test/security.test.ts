@@ -34,7 +34,7 @@ describe("admin authentication covers every route", () => {
     ["GET", "/config"], ["GET", "/stats/overview"], ["GET", "/stats/series"], ["GET", "/devices"], ["GET", "/licenses"],
     ["POST", "/licenses/generate"], ["GET", "/licenses/lic_000000000000"], ["PATCH", "/licenses/lic_000000000000"],
     ["POST", "/licenses/lic_000000000000/revoke"], ["POST", "/licenses/lic_000000000000/extend"],
-    ["POST", "/licenses/lic_000000000000/email"], ["GET", "/announcements"], ["POST", "/announcements"],
+    ["POST", "/licenses/lic_000000000000/email"], ["POST", "/licenses/lic_000000000000/transfers"], ["GET", "/announcements"], ["POST", "/announcements"],
     ["DELETE", "/announcements/a_000000000000"], ["GET", "/releases"], ["PUT", "/releases"], ["GET", "/audit"],
     ["GET", "/email-log"], ["POST", "/email-template"], ["GET", "/nonexistent"],
   ];
