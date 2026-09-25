@@ -13,11 +13,13 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from leadgen import usage_setting
+
 from .store import LicenseStore
 
-SHARE_USAGE_DEFAULT = True          # flip to False to make sharing opt-in
-SETTING_KEY = "share_usage_stats"
-_TRUE = {"1", "true", "yes", "on"}
+SHARE_USAGE_DEFAULT = usage_setting.DEFAULT     # True: on unless the user turns it off (Settings > General > Privacy)
+SETTING_KEY = usage_setting.SETTING_KEY
+_TRUE = usage_setting._TRUE
 
 
 def _open_ro(db_path: Path | str | None):

@@ -112,6 +112,10 @@ class GeneralSection(Section):
         from ..widgets.background_toggles import BackgroundToggles
         card.add(_field("Background", "Schedules only run while LeadGen is open. Both options are off until you "
                         "switch them on.", BackgroundToggles(ctx)))
+        card.add(divider())
+        from ..widgets.usage_toggle import UsageSharingToggle
+        self.usage = UsageSharingToggle(ctx)
+        card.add(_field("Privacy", "On by default. Your leads and messages never leave this computer.", self.usage))
         self.lay.addWidget(card)
         self.finish()
         self._t = QTimer(self)
@@ -425,8 +429,8 @@ class AboutSection(Section):
         col.addWidget(label(f"Version {__version__}", "small"))
         row.addLayout(col, 1)
         card.add(row)
-        card.add(label("Find local businesses, keep them organised, and reach out at a sensible pace. Your data "
-                       "stays on this computer.", "muted", wrap=True))
+        card.add(label("Find local businesses, keep them organised, and reach out at a sensible pace. Your leads "
+                       "and messages stay on this computer.", "muted", wrap=True))
         self.lay.addWidget(card)
         from ..widgets.privacy_panel import PrivacyPanel
         self.lay.addWidget(PrivacyPanel(ctx, collapsible=False))

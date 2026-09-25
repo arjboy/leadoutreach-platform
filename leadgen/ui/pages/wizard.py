@@ -165,7 +165,8 @@ class Wizard(QWidget):
         sl.addWidget(label("Search Google Maps by niche and city, keep every lead in one place, and see who "
                            "to contact first.", "muted", wrap=True))
         sl.addStretch(2)
-        sl.addWidget(label("Your data stays in the data folder next to the app.", "faint", wrap=True))
+        sl.addWidget(label("Your leads and messages stay in the data folder next to the app. Only the license check and anonymous "
+                           "usage counts (you can turn them off in Settings) go online.", "faint", wrap=True))
         root.addWidget(side)
 
         # right: steps

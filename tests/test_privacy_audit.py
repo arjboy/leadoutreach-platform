@@ -35,14 +35,15 @@ JS_PATTERNS = {
 
 # pattern -> {relative file -> what PRIVACY.md calls it}. Every file must be named in PRIVACY.md.
 ALLOWED_PY = {
-    "requests": {"leadgen/services/email_auth.py": "5", "leadgen/services/enrichment.py": "7"},
+    "requests": {"leadgen/services/email_auth.py": "5", "leadgen/services/netguard.py": "7"},
     "urllib.request": {},
-    "http.client": {"leadgen/services/wa_baileys.py": "loopback"},
-    "socket": {"leadgen/services/email_auth.py": "6", "leadgen/services/email_sender.py": "6"},
+    "http.client": {"leadgen/services/wa_baileys.py": "loopback", "leadgen/services/netguard.py": "7"},
+    "socket": {"leadgen/services/email_auth.py": "6", "leadgen/services/email_sender.py": "6",
+               "leadgen/services/netguard.py": "7"},
     "smtp": {"leadgen/services/email_auth.py": "6", "leadgen/services/email_sender.py": "6"},
     "selenium": {"leadgen/services/scraper.py": "1"},
     "google-clients": {"leadgen/services/email_auth.py": "5", "leadgen/services/email_sender.py": "5"},
-    "other-http": {},
+    "other-http": {"leadgen/services/netguard.py": "7"},
     "qt-network": {},
     "browser-launch": {"leadgen/ui/pages/lead_detail.py": "8"},
 }
@@ -165,15 +166,17 @@ def test_engine_is_bound_to_loopback_only_and_version_is_pinned():
 
 
 def test_privacy_doc_contains_the_promise_and_every_network_row():
-    for phrase in ("no servers, no user account, no analytics or tracking",
-                   "we never receive, keep or sell your data",
+    for phrase in ("everything stays on this computer except the license check and anonymous usage counts",
+                   "counts only, never lead or message content",
+                   "turn the usage counts off in Settings",
+                   "we never see, keep or sell your leads or messages",
                    "Windows Credential Manager", "never share or zip that folder",
                    "raw.githubusercontent.com", "SE_AVOID_STATS", "wa_version.json", "Google Maps",
                    "Gmail API", "SMTP", "WhatsApp servers", "Honest limits"):
         assert phrase in PRIVACY, phrase
 
 
-@pytest.mark.parametrize("needle", ["Everything is stored locally", "Honest limits"])
+@pytest.mark.parametrize("needle", ["Everything is stored locally", "Honest limits", "anonymous usage counts", "turn the usage counts off in Settings"])
 def test_ui_text_matches_the_promise(needle):
     """The panel copy (added with the UI) must carry the same sentences as PRIVACY.md."""
     try:
