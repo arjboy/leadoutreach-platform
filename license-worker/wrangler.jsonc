@@ -14,7 +14,7 @@
     {
       "binding": "DB",
       "database_name": "leadgen-license",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "b74be7f1-a14c-4efc-8d52-f2a8630735c8",
       "migrations_dir": "migrations"
     }
   ],
