@@ -2,6 +2,10 @@
 -- SQLite cannot alter a CHECK constraint, so the licenses table is rebuilt (data preserved).
 PRAGMA defer_foreign_keys = on;
 
+-- devices is the only table with a foreign key to licenses: park its rows so the parent can be replaced cleanly.
+CREATE TABLE devices_bak AS SELECT * FROM devices;
+DELETE FROM devices;
+
 CREATE TABLE licenses_new (
   id TEXT PRIMARY KEY,
   key_hash TEXT NOT NULL UNIQUE,
@@ -43,3 +47,5 @@ ALTER TABLE licenses_new RENAME TO licenses;
 CREATE INDEX idx_licenses_status ON licenses(status);
 CREATE INDEX idx_licenses_created ON licenses(created_at DESC);
 CREATE INDEX idx_licenses_last_seen ON licenses(last_seen_at);
+INSERT INTO devices SELECT * FROM devices_bak;
+DROP TABLE devices_bak;
