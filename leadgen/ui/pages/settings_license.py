@@ -26,8 +26,7 @@ DEREG_TITLE = "Deregister this computer?"
 
 
 def dereg_body(left: int | None) -> str:
-    n = "one of your remaining transfers" if left is None else (
-        f"1 of your {left} remaining transfer{'s' if left != 1 else ''}")
+    n = "one of your transfers" if left is None else f"one transfer (you have {left} left)"
     return ("This releases the key so it can be activated on another PC. It uses " + n + " and keeps the original "
             "expiry date. This PC will stop working until you activate a key again. Your leads and data are "
             "untouched.")
@@ -96,13 +95,13 @@ class LicenseSection(Section):
         acts = Card("This computer", padding=20, spacing=12)
         self.sign_out_btn = button("Sign out on this computer", "lock")
         self.sign_out_btn.clicked.connect(self.sign_out)
-        acts.add(self.sign_out_btn)
+        acts.add(self._left(self.sign_out_btn))
         acts.add(label("Removes the license from this PC. The key stays tied to this PC, so you can sign in again "
                        "here.", "small", wrap=True))
         acts.add(divider())
         self.dereg_btn = button("Deregister this computer", "refresh")
         self.dereg_btn.clicked.connect(self.deregister)
-        acts.add(self.dereg_btn)
+        acts.add(self._left(self.dereg_btn))
         self.dereg_hint = label("", "small", wrap=True)
         acts.add(self.dereg_hint)
 
@@ -134,6 +133,15 @@ class LicenseSection(Section):
         self.finish()
         theme.on_change(lambda *_: self._paint_notice(), self)
         self.refresh()
+
+    @staticmethod
+    def _left(btn) -> QWidget:
+        w = QWidget()
+        r = QHBoxLayout(w)
+        r.setContentsMargins(0, 0, 0, 0)
+        r.addWidget(btn)
+        r.addStretch(1)
+        return w
 
     # ---- display ----------------------------------------------------------------
     def refresh(self) -> None:
