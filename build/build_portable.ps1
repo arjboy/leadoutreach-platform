@@ -11,6 +11,9 @@ Builds the portable LeadGen folder + zip.
 Output: dist\LeadGen\<exe>, dist\LeadGen-portable-<version>[-dev].zip. Data dir = <exe dir>\data, created on
 first run; the zip never contains a data\ folder. Version comes from the VERSION file.
 Publisher metadata: company "Arth", product "LeadGen". No e-mail address in any binary metadata.
+Optional Google sign-in client: if build\oauth_client.json exists (gitignored, never committed, never in a source
+zip) it is validated (must be a Google "Desktop app" client) and bundled as leadgenesources\oauth_client.json.
+Not required; dev builds without it work (users import their own client or use SMTP). See docs\GOOGLE_OAUTH_SETUP.md.
 Optional signing (off by default): env LEADGEN_SIGN_THUMBPRINT (signtool /sha1) - see docs\INSTALL.md.
 #>
 param(
@@ -33,6 +36,19 @@ if ($Channel -eq "release") {
   }
   if ($pk -match 'SERVER_URL\s*=\s*"https://([^"/]+)') { $srvHost = $Matches[1] } else { throw "RELEASE BUILD REFUSED: SERVER_URL in leadgen\licensing\pubkey.py must be an https:// address." }
   if ($srvHost -match '\.invalid$') { throw "RELEASE BUILD REFUSED: SERVER_URL in leadgen\licensing\pubkey.py is still the .invalid placeholder. Set the deployed license server address." }
+}
+
+# --- optional bundled Google OAuth client (validated up front so a bad file fails the build early)
+$oauthSrc = Join-Path $root "build\oauth_client.json"
+if (Test-Path $oauthSrc) {
+  try { $oc = Get-Content $oauthSrc -Raw | ConvertFrom-Json } catch { throw "build\oauth_client.json is not valid JSON. Re-download it from Google Cloud Console." }
+  if ($oc.PSObject.Properties.Name -contains "web" -and -not ($oc.PSObject.Properties.Name -contains "installed")) {
+    throw "build\oauth_client.json is a 'Web application' client. LeadGen needs a 'Desktop app' OAuth client - create one in Google Cloud Console and download its JSON."
+  }
+  $inst = $oc.installed
+  if (-not $inst) { throw "build\oauth_client.json is not a Google 'Desktop app' OAuth client file (no 'installed' section)." }
+  $bad = @("client_id", "auth_uri", "token_uri", "redirect_uris") | Where-Object { -not $inst.$_ }
+  if ($bad) { throw "build\oauth_client.json is missing required fields: $($bad -join ', ')." }
 }
 
 $exeBase = if ($Channel -eq "dev") { "LeadGen-DEV" } else { "LeadGen" }
@@ -118,6 +134,16 @@ if (-not $SkipEngine) {
   $a = @{ Out = (Join-Path $out "engine") }
   if ($Node) { $a.Node = $Node }
   & (Join-Path $PSScriptRoot "prepare_engine.ps1") @a
+}
+
+# --- bundled Google OAuth client (optional; contents are never printed)
+if (Test-Path $oauthSrc) {
+  $resDir = Get-ChildItem $out -Recurse -Filter "oauth_client.example.json" | Select-Object -First 1 | ForEach-Object { $_.DirectoryName }
+  if (-not $resDir) { throw "Cannot find leadgenesources in the bundle to place oauth_client.json" }
+  Copy-Item $oauthSrc (Join-Path $resDir "oauth_client.json") -Force
+  "Bundled Google OAuth client -> $resDir\oauth_client.json"
+} else {
+  "No build\oauth_client.json: Google sign-in ships without a bundled client (SMTP and Import still work)."
 }
 
 # --- docs, channel marker

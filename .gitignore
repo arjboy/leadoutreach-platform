@@ -10,3 +10,7 @@ __pycache__/
 leadgen/wa_engine/node_modules/
 leadgen/wa_engine/node/
 engine/
+
+# Owner Google OAuth client (secret-bearing, bundled into release builds only)
+build/oauth_client.json
+leadgen/resources/oauth_client.json
