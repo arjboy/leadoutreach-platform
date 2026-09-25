@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, Sequence
 
-from .. import paths
+from .. import entitlements as ents, paths
 from ..services.phone import normalize_phone
 from ..services.scoring import DEFAULT_THRESHOLD, score_lead
 from .connection import Database
@@ -118,11 +118,16 @@ class Repo:
                 return col
         return PROJECT_PALETTE[len(used) % len(PROJECT_PALETTE)]
 
-    def create_project(self, name: str, client: str = "", description: str = "", color: str | None = None) -> int:
+    def create_project(self, name: str, client: str = "", description: str = "", color: str | None = None,
+                       _enforce_plan: bool = True) -> int:
         name = (name or "").strip()
         if not name:
             raise ValueError("project name is required")
         with self.db.transaction() as c:
+            if _enforce_plan:
+                lim = ents.current().limit("projects")
+                if lim is not None and self._one("SELECT COUNT(*) AS n FROM projects")["n"] >= lim:
+                    raise ents.PlanLimitError(ents.project_limit_message(lim), "plan_limit:projects")
             if self._project_name_taken(name):
                 raise ValueError(f"A project named '{name}' already exists")
             col = self._check_color(color) if color else self._next_color()
@@ -179,7 +184,7 @@ class Repo:
             row = self._one("SELECT id FROM projects ORDER BY (status = 'archived'), id LIMIT 1")
             if row:
                 return int(row["id"])
-            return self.create_project("My first project")
+            return self.create_project("My first project", _enforce_plan=False)   # the app always needs one
 
     def get_active_project_id(self) -> int | None:
         raw = self.get_setting("active_project_id", "") or ""
@@ -964,6 +969,7 @@ class Repo:
     # ---- campaigns ----
     def create_campaign(self, name: str, channel: str, template_id: int | None = None,
                         project_id: int | None = None, status: str = "draft") -> int:
+        ents.require_feature("campaigns")
         with self.db.transaction() as c:
             return int(c.execute(
                 "INSERT INTO campaigns(name, channel, template_id, created_at, status, project_id) "
@@ -1033,6 +1039,9 @@ class Repo:
     def add_wa_account(self, label: str = "", phone: str = "") -> int:
         label = (label or "").strip()
         with self.db.transaction() as c:
+            lim = ents.current().limit("whatsapp_accounts")
+            if lim is not None and c.execute("SELECT COUNT(*) AS n FROM whatsapp_accounts").fetchone()["n"] >= lim:
+                raise ents.PlanLimitError(ents.account_limit_message("WhatsApp", lim), "plan_limit:whatsapp_accounts")
             if not label:
                 n = c.execute("SELECT COUNT(*) AS n FROM whatsapp_accounts").fetchone()["n"]
                 label = f"Account {n + 1}"

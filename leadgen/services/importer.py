@@ -4,6 +4,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
+from .. import entitlements as ents
 from ..db.repo import PIPELINES, STATUSES, Repo
 from .phone import normalize_phone
 
@@ -111,10 +112,12 @@ def _read_csv(path: Path) -> Iterator[dict[str, Any]]:
 
 
 def import_csv(path: str | Path, repo: Repo, default_cc: str = "91", project_id: int | None = None) -> dict[str, int]:
+    ents.require_feature("import")
     return _import_rows(_read_csv(Path(path)), repo, default_cc, "csv", project_id)
 
 
 def import_xlsx(path: str | Path, repo: Repo, default_cc: str = "91", project_id: int | None = None) -> dict[str, int]:
+    ents.require_feature("import")
     import zipfile
 
     from openpyxl import load_workbook

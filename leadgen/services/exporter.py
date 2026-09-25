@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
+from .. import entitlements as ents
 from ..db.repo import Repo
 
 EXPORT_COLUMNS = (
@@ -51,6 +52,7 @@ def _cell(r: Mapping[str, Any], col: str) -> Any:
 
 def export_csv(path: str | Path, rows: Iterable[Mapping[str, Any]] | None = None, repo: Repo | None = None,
                filters: dict[str, Any] | None = None, project_id: int | None = None) -> int:
+    ents.require_feature("export")
     n = 0
     with open(path, "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.writer(fh)
@@ -65,6 +67,7 @@ def export_xlsx(path: str | Path, rows: Iterable[Mapping[str, Any]] | None = Non
                 filters: dict[str, Any] | None = None, project_id: int | None = None) -> int:
     from openpyxl import Workbook
 
+    ents.require_feature("export")
     wb = Workbook(write_only=True)
     ws = wb.create_sheet("Leads")
     ws.append(list(EXPORT_COLUMNS))

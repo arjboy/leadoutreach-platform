@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Any, Callable
 
+from .. import entitlements as ents
 from . import outreach
 from .outreach import TS_FMT, Limits, parse_utc
 
@@ -108,6 +109,7 @@ class AccountPool:
               status_fn: Callable[[str, str], str | None] | None = None, limits: Limits | None = None,
               clock: Callable[[], float] = time.time, tz: tzinfo | None = None) -> "AccountPool":
         """``selected`` = account ids to use (None/empty = every account when rotating, else the active/default one)."""
+        rotate = bool(rotate) and ents.current().allows("rotation")      # a locked feature is refused in the engine
         allacc = load_accounts(repo, channel, status_fn)
         if selected:
             want = [str(s) for s in selected]

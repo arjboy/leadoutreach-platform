@@ -23,13 +23,14 @@ from dataclasses import dataclass
 from datetime import datetime, tzinfo
 from typing import Any, Callable
 
+from .. import entitlements as ents
 from . import cron, outreach
 from .outreach import parse_utc, utc_str
 
 log = logging.getLogger(__name__)
 
 # runner finish reasons that mean "the limits stopped me", i.e. safe to restart later
-RESUMABLE_REASONS = frozenset({"daily_cap", "quiet_hours", "scheduled", "delay"})
+RESUMABLE_REASONS = frozenset({"daily_cap", "plan_limit", "quiet_hours", "scheduled", "delay"})
 
 K_AUTO_RESUME = "sched.auto_resume"
 K_WATCH_ON = "sched.watch_enabled"
@@ -310,13 +311,14 @@ class Scheduler:
         limits = outreach.Limits.load(self.repo, channel)
         if limits.in_quiet_hours(self._local(now).hour):
             return False
-        if stop["reason"] == "daily_cap":
+        if stop["reason"] in ("daily_cap", "plan_limit"):
             return self._local(now).date() > self._local(stop["ts"]).date()
         return now - stop["ts"] >= RESUME_DELAY_S
 
     # ---- task schedules ----
     def add_schedule(self, **fields: Any) -> int:
         """Create a schedule. It never fires for planned times before now."""
+        ents.require_feature("schedules")
         fields.setdefault("last_slot", utc_str(self.clock()))
         row = _Row({**fields, "created_at": utc_str(self.clock())})
         err = validate_schedule(row)
@@ -355,6 +357,8 @@ class Scheduler:
     def run_schedules(self, now: float) -> list[tuple[int, str]]:
         """Handle every enabled schedule that is due. Returns [(schedule id, 'started'|'skipped'|'missed')]."""
         results: list[tuple[int, str]] = []
+        if not ents.current().allows("schedules"):        # a plan without schedules never fires one
+            return results
         for row in self.repo.list_schedules():
             try:
                 due = evaluate(row, now, self.tz)
@@ -399,6 +403,8 @@ class Scheduler:
     def run_now(self, schedule_id: int, now: float | None = None) -> tuple[bool, str, int | None]:
         """'Run now' button: same guarded start, recorded in the history as a manual trigger."""
         now = self.clock() if now is None else now
+        if not ents.current().allows("schedules"):
+            return False, ents.not_included_message("schedules"), None
         row = self.repo.get_schedule(schedule_id)
         if row is None:
             return False, "No such schedule.", None

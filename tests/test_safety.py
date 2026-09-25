@@ -742,7 +742,7 @@ def test_migration_v4_from_v3_keeps_every_row_and_backfills_history(tmp_path):
         c.execute("INSERT INTO outreach_queue(lead_id, channel, body, status, sent_at, campaign_id, error) "
                   "VALUES (?, ?, 'body', ?, ?, 1, ?)", (lid, ch, st, sent, "boom" if st == "failed" else ""))
     c.execute("INSERT INTO settings(key, value) VALUES ('k', 'v')")
-    assert migrations.migrate(db) == 4
+    assert migrations.migrate(db) == 5
     q = c.execute("SELECT * FROM outreach_queue ORDER BY id").fetchall()
     assert [r["status"] for r in q] == ["sent", "sent", "pending", "sending", "failed"] and q[4]["error"] == "boom"
     assert [r["attempts"] for r in q] == [1, 1, 0, 1, 1] and q[0]["campaign_id"] == 1 and q[0]["sent_at"]
@@ -762,7 +762,7 @@ def test_migration_v4_from_v3_keeps_every_row_and_backfills_history(tmp_path):
     assert "wa_verified" in [r["name"] for r in c.execute("PRAGMA table_info(leads)")]
     assert {r["name"] for r in c.execute("SELECT name FROM sqlite_master WHERE type='index'")} >= {
         "ix_queue_status", "ix_queue_lead", "ix_queue_campaign", "ux_hist_queue"}
-    assert migrations.migrate(db) == 4 and migrations.current_version(db) == 4
+    assert migrations.migrate(db) == 5 and migrations.current_version(db) == 5
     db.close()
 
 

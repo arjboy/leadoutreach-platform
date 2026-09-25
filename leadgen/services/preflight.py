@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, tzinfo
 from typing import Any, Callable
 
-from . import outreach
+from . import outreach, usage_meter
 from .accounts import AccountPool
 from .outreach import Limits, check_eligibility, utc_str
 from .reasons import reason_text
@@ -95,6 +95,16 @@ def build_preflight(repo: Any, channel: str, n: int = 0, *, accounts: list[str] 
                 pf.warnings.append(f"{u['label']} already reached its daily limit and will be skipped.")
             elif not u["usable"]:
                 pf.warnings.append(f"{u['label']}: {u['status_text'].lower()}, it will be skipped.")
+    meter = usage_meter.UsageMeter(repo, clock)
+    plan_room = meter.remaining("messages_sent")            # the license's messages-per-day allowance
+    if plan_room is not None and pool.accounts:
+        if plan_room <= 0:
+            pf.blockers.append(meter.message("messages_per_day"))
+            pf.caps_remaining = 0
+        elif plan_room < pf.caps_remaining:
+            pf.caps_remaining = plan_room
+            pf.warnings.append(f"Your plan allows {plan_room} more message{'s' if plan_room != 1 else ''} today "
+                               "(WhatsApp and email together).")
     st = outreach.load_run_state(repo, channel)
     if st.get("state") == "fault":
         pf.warnings.append("The last run was paused: " + (st.get("message") or st.get("code") or "see the banner")

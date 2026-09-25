@@ -212,6 +212,18 @@ def get_default_account(repo=None) -> Account | None:
     return next((a for a in accs if a.is_default), accs[0] if accs else None)
 
 
+def check_can_add(acc_id: str, repo=None) -> None:
+    """Refuse a NEW email account beyond the plan's `email_accounts` (signing in again to an existing one is fine)."""
+    from .. import entitlements as ents
+    lim = ents.current().limit("email_accounts")
+    if lim is None:
+        return
+    with _RepoCtx(repo) as r:
+        accs = _load(r)
+    if all(a.id != acc_id for a in accs) and len(accs) >= lim:
+        raise ents.PlanLimitError(ents.account_limit_message("email", lim), "plan_limit:email_accounts")
+
+
 def _upsert(account: Account, repo) -> Account:
     with _RepoCtx(repo) as r:
         accs = [a for a in _load(r) if a.id != account.id]
@@ -341,6 +353,8 @@ def _default_flow_factory(client_config: dict[str, Any]):
 def google_sign_in(open_browser: bool = True, timeout_seconds: int | None = 240, repo=None,
                    flow_factory: Callable[[dict], Any] | None = None) -> Account:
     """Run the installed-app loopback OAuth flow (blocking; call from a worker thread)."""
+    from .. import entitlements as ents
+    ents.require_feature("google_signin")
     cfg = load_client_config()
     flow = (flow_factory or _default_flow_factory)(cfg)
     try:
@@ -365,6 +379,7 @@ def google_sign_in(open_browser: bool = True, timeout_seconds: int | None = 240,
         raise EmailAuthError("Google did not share your email address; make sure the email scope is granted.")
     acc = Account(id=account_id("google", email), provider="google", email=email,
                   display_name=info.get("name") or "", status=STATUS_OK)
+    check_can_add(acc.id, repo)
     set_secret(acc.id, creds.refresh_token)
     return _upsert(acc, repo)
 
@@ -500,6 +515,7 @@ def smtp_add_account(email: str, host: str, port: int, security: str, username: 
     if not host or not port:
         raise EmailAuthError("Enter the SMTP host and port.")
     username = username or email
+    check_can_add(account_id("smtp", email), repo)
     if verify:
         ok, err = smtp_test_connection(host, port, security, username, password)
         if not ok:

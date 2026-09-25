@@ -20,6 +20,9 @@ from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Any, Callable, Mapping, Sequence
 
+from .. import entitlements as ents
+from . import usage_meter
+
 log = logging.getLogger(__name__)
 
 CHANNELS = ("whatsapp", "email")
@@ -236,6 +239,11 @@ def enqueue(repo: Any, lead_ids: Sequence[int], channel: str, template_id: int |
     scheduled = _to_utc_str(schedule_start)
     counts = dict.fromkeys(("queued", "duplicate", "recently_contacted", "suppressed", "no_phone", "no_email",
                             "opted_out", "bad", "missing"), 0)
+    plan = ents.current()
+    if plan.blocked("messages_per_day"):
+        raise ents.PlanLimitError("Your plan doesn't include sending messages.", "plan_limit:messages_per_day")
+    if campaign_id is not None:
+        ents.require_feature("campaigns", plan)
     seen: set[int] = set()
     days = repo.contact_history_days() if history_days is None else int(history_days)
     since = utc_str((time.time() if now is None else now) - days * 86400) if days > 0 else None
@@ -284,6 +292,13 @@ def enqueue(repo: Any, lead_ids: Sequence[int], channel: str, template_id: int |
             counts["queued"] += 1
     counts["total"] = len(lead_ids)
     return counts
+
+
+def plan_overflow_today(repo: Any, queued: int) -> int:
+    """Informational: how many of ``queued`` messages exceed what today's plan allowance still covers. They are not
+    refused (the runner sends them on the following days); 0 when the plan has no daily message limit."""
+    room = usage_meter.meter_for(repo).remaining("messages_sent")
+    return 0 if room is None else max(0, int(queued) - room)
 
 
 def mark_opt_out(repo: Any, lead_id: int, reason: str = "opt-out") -> bool:
@@ -611,6 +626,13 @@ class OutreachRunner:
     def _draw_gap(self) -> float:
         return self.rng.uniform(self.limits.min_delay_s, self.limits.max_delay_s)
 
+    def _meter(self):
+        """The plan-usage meter on THIS runner's clock (so a fake or shifted clock in tests behaves consistently)."""
+        m = getattr(self, "_plan_meter", None)
+        if m is None:
+            m = self._plan_meter = usage_meter.UsageMeter(self.repo, self.clock)
+        return m
+
     def _init(self) -> None:
         if self._initialized:
             return
@@ -675,6 +697,11 @@ class OutreachRunner:
         q = self._quiet_wait(now)
         if q:
             return Step("wait", reason="quiet_hours", wait_s=q)
+        plan_limit = self._meter().reached("messages_sent")
+        if plan_limit:                     # the plan's messages-per-day allowance (WhatsApp + email together) is used up
+            self.pause_code = "plan_limit"
+            _, end = self._day_bounds(now)
+            return Step("wait", reason="plan_limit", wait_s=max(1.0, end.timestamp() - now))
         acct = None
         if self.pool is not None:
             acct, why = self.pool.pick(now)
@@ -782,6 +809,10 @@ class OutreachRunner:
             self.consecutive_failures = 0
             self.bounce_streak = 0
             self.stats.sent += 1
+            try:                            # the ONE place a send is counted against the plan (never double-counted)
+                self._meter().add("messages_sent")
+            except Exception:  # noqa: BLE001 - bookkeeping must not break the send loop
+                log.exception("could not count the sent message against the plan")
             self._emit("sent", item_id=item["id"], lead_id=lead["id"], name=lead["name"], note=note,
                        account_id=acct_id, sent_today=self.sent_today(t), cap=self.cap_today(t))
             return Step("sent", item_id=item["id"])
@@ -892,6 +923,8 @@ class OutreachRunner:
                     self._emit("resumed")
                 continue
             # wait
+            if st.reason == "plan_limit" and not self.wait_across_days:
+                return self._finish("plan_limit", self._meter().message("messages_per_day") + " Resume tomorrow.")
             if st.reason == "daily_cap" and not self.wait_across_days:
                 return self._finish("daily_cap", f"Daily limit reached ({self.cap_today()} today). "
                                                  "Resume tomorrow.")

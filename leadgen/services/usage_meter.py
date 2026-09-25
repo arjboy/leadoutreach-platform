@@ -57,7 +57,9 @@ def limit_message(limit_name: str, limit: int) -> str:
     noun, per = what
     if limit == 0:
         return f"Your plan doesn't include {noun}."
-    return f"Your plan allows {limit} {noun} per {per} — you've used all of them. " + \
+    if limit == 1:
+        noun = {"new leads": "new lead", "searches": "search", "messages": "message"}[noun]
+    return f"Your plan allows {limit} {noun} per {per} — you've used all of {'it' if limit == 1 else 'them'}. " + \
         reset_text("day" if per == "day" else "month")
 
 

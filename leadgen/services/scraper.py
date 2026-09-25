@@ -12,6 +12,7 @@ from urllib.parse import quote, urlsplit
 
 from bs4 import BeautifulSoup
 
+from . import usage_meter
 from .phone import normalize_phone
 from .scoring import score_lead
 
@@ -33,6 +34,14 @@ class BlockedError(Exception):
 
 class _Cancelled(Exception):
     pass
+
+
+class _PlanLimit(Exception):
+    """A plan limit (leads per day / month, searches per day) is used up: stop cleanly, keep what was saved."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(name)
+        self.name = name
 
 
 # ---------------------------------------------------------------------------
@@ -365,7 +374,8 @@ class MapsScraper:
     def run(self, niches: list[str], cities: list[str], *, max_per_query: int | None = None,
             min_rating: float | None = None, skip_no_phone: bool = False) -> dict:
         stats = {"queries": 0, "found": 0, "new": 0, "duplicates": 0, "skipped": 0,
-                 "cancelled": False, "error": None}
+                 "cancelled": False, "error": None, "limit_reached": None, "limit_message": ""}
+        meter = usage_meter.meter_for(self.repo)
         pairs = [(n.strip(), c.strip()) for n in niches for c in cities if n.strip() and c.strip()]
         pid = self.project_id if self.project_id is not None else self.repo.resolve_project_id()
         driver = None
@@ -380,6 +390,11 @@ class MapsScraper:
 
             for qi, (niche, city) in enumerate(pairs, 1):
                 self._checkpoint()
+                lim = meter.reached("searches") or meter.reached("leads_added")
+                if lim:                                  # plan limit used up: nothing new may start
+                    self._plan_stop(stats, meter, lim)
+                    break
+                meter.add("searches")
                 stats["queries"] += 1
                 phase = f"Query {qi}/{len(pairs)}: {niche} in {city}"
                 self._log(phase)
@@ -397,6 +412,9 @@ class MapsScraper:
                         if self.repo.place_url_exists(link, pid):
                             stats["duplicates"] += 1
                             continue
+                        lim = meter.reached("leads_added")
+                        if lim:                          # the previous place was finished and saved; stop before the next
+                            raise _PlanLimit(lim)
                         try:
                             data = self._extract_with_retry(driver, link)
                         except BlockedError:
@@ -415,6 +433,7 @@ class MapsScraper:
                         else:
                             lead_id, is_new = self._save(data, link, niche, city, pid)
                             if is_new:
+                                meter.add("leads_added")
                                 stats["new"] += 1
                                 q_new += 1
                             else:
@@ -434,6 +453,10 @@ class MapsScraper:
                 except _Cancelled:
                     status = "cancelled"
                     stats["cancelled"] = True
+                    return stats
+                except _PlanLimit as pl:
+                    status = "limit"
+                    self._plan_stop(stats, meter, pl.name)
                     return stats
                 except Exception as exc:  # one bad query must not kill the run
                     status = "error"
@@ -455,6 +478,13 @@ class MapsScraper:
                 except Exception:
                     pass
         return stats
+
+    def _plan_stop(self, stats: dict, meter, limit_name: str) -> None:
+        stats["limit_reached"] = limit_name
+        stats["limit_message"] = meter.message(limit_name)
+        if stats["new"]:
+            stats["limit_message"] += f" {stats['new']} new lead{'s' if stats['new'] != 1 else ''} saved before it stopped."
+        self._log(stats["limit_message"])
 
     def _save(self, data: dict, link: str, niche: str, city: str,
               project_id: int | None = None) -> tuple[int, bool]:

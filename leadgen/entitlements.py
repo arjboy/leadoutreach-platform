@@ -207,7 +207,7 @@ def notify_changed() -> None:
             pass
 
 
-class PlanLimitError(Exception):
+class PlanLimitError(ValueError):
     """A plan limit or locked feature stopped an action. ``str(e)`` is the plain-language text for the user."""
 
     def __init__(self, message: str, code: str = "plan_limit") -> None:

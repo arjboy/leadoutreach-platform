@@ -10,6 +10,7 @@ from urllib.parse import unquote, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 
+from .. import entitlements as ents
 from . import netguard
 
 USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -172,6 +173,7 @@ def find_emails(website_url: str, timeout: float = 8.0, session=None) -> list[st
 
 def enrich_leads(repo, lead_ids, on_progress=None, cancel_event=None, session=None,
                  delay: tuple[float, float] = (1.0, 2.5), timeout: float = 8.0) -> dict:
+    ents.require_feature("enrichment")
     stats = {"processed": 0, "emails_found": 0, "instagram_found": 0, "skipped": 0, "cancelled": False}
     ids = list(lead_ids)
     session = session or _make_session()
