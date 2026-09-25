@@ -5,7 +5,7 @@ from typing import Any, Callable
 
 from PySide6.QtCore import QThread, Qt, Signal
 from PySide6.QtWidgets import (
-    QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSpinBox,
+    QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSpinBox,
     QVBoxLayout, QWidget,
 )
 
@@ -161,6 +161,10 @@ class EmailAccountsPanel(QWidget):
         self.steps.setMaximumHeight(170)
         self.steps.hide()
         root.addWidget(self.steps)
+        self.import_btn = QPushButton("Import OAuth client file...")
+        self.import_btn.setObjectName("importClient")
+        self.import_btn.clicked.connect(self._import_client)
+        root.addWidget(self.import_btn, 0, Qt.AlignmentFlag.AlignLeft)
 
         # SMTP
         smtp_title = QLabel("Add SMTP account (works with no cloud setup)")
@@ -264,6 +268,8 @@ class EmailAccountsPanel(QWidget):
             self.list_layout.addWidget(row)
         self.empty.setVisible(not accounts)
         self.test_mail_btn.setEnabled(bool(accounts))
+        self.import_btn.setText("Advanced: replace OAuth client file..." if email_auth.client_available()
+                                else "Import OAuth client file...")
         warn = email_auth.secure_storage_warning()
         self.warning.setText(warn or "")
         self.warning.setVisible(bool(warn))
@@ -316,6 +322,24 @@ class EmailAccountsPanel(QWidget):
             self.steps_btn.setChecked(False)
             self.steps_btn.setText("Show setup steps")
             self.steps_btn.show()
+
+    def _import_client(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Choose the OAuth client JSON", "", "JSON files (*.json)")
+        if path:
+            self._import_client_path(path)
+
+    def _import_client_path(self, path: str) -> bool:
+        try:
+            email_auth.import_client_file(path)
+        except email_auth.EmailAuthError as e:
+            self._say(str(e), ok=False)
+            return False
+        self.google_error.hide()
+        self.steps_btn.hide()
+        self.steps.hide()
+        self._say("OAuth client imported. You can now sign in with Google.")
+        self.refresh()
+        return True
 
     def _toggle_steps(self, on: bool) -> None:
         self.steps.setVisible(on)

@@ -62,6 +62,7 @@ class OAuthClientMissing(EmailAuthError):
         "4. Credentials > Create credentials > OAuth client ID > Application type: Desktop app.\n"
         "5. Download the JSON and save it as 'oauth_client.json' in the LeadGen data folder "
         "({data}).\n"
+        "(Or use the 'Import OAuth client file...' button.)\n"
         "Or skip all of this: add an SMTP account with an app password, which needs no setup."
     )
 
@@ -255,6 +256,55 @@ def set_status(acc_id: str, status: str, repo=None) -> None:
 def oauth_client_paths() -> list[Path]:
     return [paths.data_dir() / "oauth_client.json",
             Path(__file__).resolve().parent.parent / "resources" / "oauth_client.json"]
+
+
+def validate_client_json(text: str) -> dict[str, Any]:
+    """Validate Google OAuth client JSON text; return {'installed': {...}} or raise EmailAuthError.
+
+    Messages never contain the client secret or any part of the file content.
+    """
+    try:
+        cfg = json.loads(text)
+    except ValueError as e:
+        raise EmailAuthError("That file is not valid JSON. Download the OAuth client JSON again from "
+                             "Google Cloud Console.") from e
+    if not isinstance(cfg, dict):
+        raise EmailAuthError("That file does not look like a Google OAuth client file.")
+    if "web" in cfg and "installed" not in cfg:
+        raise EmailAuthError("This is a 'Web application' client. LeadGen needs a 'Desktop app' client: in Google "
+                             "Cloud Console create a new OAuth client ID with application type 'Desktop app' and "
+                             "download that JSON.")
+    inner = cfg.get("installed")
+    if not isinstance(inner, dict):
+        raise EmailAuthError("That file does not look like a Google OAuth client file. Create a 'Desktop app' "
+                             "OAuth client and download its JSON.")
+    missing = [k for k in ("client_id", "auth_uri", "token_uri", "redirect_uris")
+               if not inner.get(k) or (k == "redirect_uris" and not isinstance(inner.get(k), list))]
+    if missing:
+        raise EmailAuthError("The client file is missing required fields: " + ", ".join(missing) + ".")
+    return {"installed": inner}
+
+
+def import_client_file(src: str | Path) -> Path:
+    """Validate a downloaded client JSON and copy it to <data dir>/oauth_client.json."""
+    try:
+        text = Path(src).read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as e:
+        raise EmailAuthError(f"That file could not be read ({type(e).__name__}).") from e
+    cfg = validate_client_json(text)
+    dest = paths.data_dir() / "oauth_client.json"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    log.info("Google OAuth client file imported")
+    return dest
+
+
+def client_available() -> bool:
+    try:
+        load_client_config()
+        return True
+    except EmailAuthError:
+        return False
 
 
 def load_client_config() -> dict[str, Any]:
