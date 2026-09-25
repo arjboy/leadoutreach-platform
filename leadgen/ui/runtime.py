@@ -527,6 +527,8 @@ class Runtime(QObject):
     # ---- accounts (both channels) ----
     def account_status(self, channel: str, account_id: str) -> str | None:
         """Live state of one account ('connected', 'qr', 'logged_out', ...) or None to use the stored status."""
+        if self.has_send_override(channel):
+            return "connected"         # a custom sender (tests / embedding) manages its own connection
         if channel != "whatsapp":
             return None
         sess = self._session

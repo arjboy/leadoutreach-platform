@@ -18,6 +18,11 @@ from ..widgets.enqueue_dialog import EnqueueDialog
 from ..widgets.outreach_queue import QueuePanel
 from ..widgets.runner_strip import CHANNEL_NAME, ConnectCallout, RunnerStrip
 from ..widgets.template_editor import TemplatesPanel
+from ..widgets.account_chips import AccountChips
+from ..widgets.banners import PausedBanner, ReviewBanner, ReviewDialog
+from ..widgets.privacy_panel import PrivacyPanel
+from ..widgets.schedules_panel import SchedulesPanel
+from ..widgets.status_panel import MessagingStatusPanel
 from .base import Page
 
 CHANNELS = ("whatsapp", "email")
@@ -71,6 +76,8 @@ class ChannelView(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(14)
+        self.chips = AccountChips(ctx, channel)
+        lay.addWidget(self.chips)
         self.callout = ConnectCallout(channel)
         self.callout.settingsRequested.connect(lambda key: ctx.navigate("settings", section=key))
         self.callout.reconnectRequested.connect(self._reconnect)
@@ -81,7 +88,7 @@ class ChannelView(QWidget):
         self.strip = RunnerStrip(ctx, channel)
         lay.addWidget(self.strip)
         row = QHBoxLayout()
-        self.sections = Segmented([("queue", "Queue"), ("templates", "Templates")], "queue")
+        self.sections = Segmented([("queue", "Queue"), ("templates", "Templates"), ("schedules", "Schedules")], "queue")
         row.addWidget(self.sections)
         row.addStretch(1)
         self.b_settings = button("Limits and account", "sliders", "ghost", "sm")
@@ -91,8 +98,11 @@ class ChannelView(QWidget):
         self.stack = CurrentStack()
         self.queue = QueuePanel(ctx, channel)
         self.templates = TemplatesPanel(ctx, channel)
+        self.schedules = SchedulesPanel(ctx, channel)
+        self.queue.setMinimumHeight(430)
         self.stack.addWidget(self.queue)
         self.stack.addWidget(self.templates)
+        self.stack.addWidget(self.schedules)
         lay.addWidget(self.stack, 1)
         self.sections.changed.connect(self.show_section)
 
@@ -108,7 +118,7 @@ class ChannelView(QWidget):
 
     def show_section(self, key: str) -> None:
         self.sections.set_value(key)
-        self.stack.setCurrentIndex(0 if key == "queue" else 1)
+        self.stack.setCurrentIndex({"queue": 0, "templates": 1, "schedules": 2}.get(key, 0))
         self.stack.updateGeometry()
         self.ctx.set_setting(f"ui.outreach_section.{self.channel}", key)
 
@@ -149,8 +159,26 @@ class OutreachPage(Page):
     key = "outreach"
 
     def __init__(self, ctx) -> None:
-        super().__init__(ctx, "Outreach", "Queue messages, review them, then send at a safe pace.")
+        super().__init__(ctx, "Outreach", "Queue messages, review them, then send at a safe pace.", scroll=True)
         self.rt = runtime.of(ctx)
+        self.privacy = PrivacyPanel(ctx)
+        self.body.addWidget(self.privacy)
+        self.review_banner = ReviewBanner()
+        self.review_banner.reviewRequested.connect(self.open_review)
+        self.body.addWidget(self.review_banner)
+        self.paused: dict[str, PausedBanner] = {}
+        for ch in CHANNELS:
+            b = PausedBanner(ch)
+            b.resumeRequested.connect(self.resume_fault)
+            b.dismissed.connect(self.dismiss_fault)
+            self.paused[ch] = b
+            self.body.addWidget(b)
+        self.status = MessagingStatusPanel(ctx)
+        self.body.addWidget(self.status)
+        ctl = self.rt.controller
+        ctl.faultChanged.connect(lambda _c: self.refresh_banners())
+        ctl.reviewChanged.connect(self.refresh_banners)
+        ctl.queueChanged.connect(self.refresh_banners)
         self.conn = Badge("", role="neutral")
         self.header_actions.addWidget(self.conn)
         self.switch = Segmented([("whatsapp", "WhatsApp"), ("email", "Email")],
@@ -179,6 +207,30 @@ class OutreachPage(Page):
         self.badge_timer.timeout.connect(self._update_badge)
         self.badge_timer.start()
 
+    def refresh_banners(self) -> None:
+        ctl = self.rt.controller
+        self.review_banner.set_count(ctl.review_count())
+        for ch, b in self.paused.items():
+            b.set_fault(None if ctl.is_active(ch) else ctl.fault(ch))
+
+    def open_review(self) -> None:
+        dlg = ReviewDialog(self.ctx)
+        dlg.resolved.connect(lambda _n: (self.refresh_banners(), self.status.refresh_now(), self.refresh_all()))
+        dlg.exec()
+
+    def resume_fault(self, channel: str) -> None:
+        """One-click resume: the pre-flight dialog opens with the paused run's settings; nothing sends until Start."""
+        from ..widgets.preflight_dialog import run_preflight
+        f = self.rt.controller.fault(channel) or {}
+        p = f.get("params") or {}
+        run_preflight(self.ctx, channel, p.get("max_messages"), p.get("accounts"), p.get("rotate"),
+                      p.get("campaign_id"), resume=True, parent=self.window())
+        self.refresh_banners()
+
+    def dismiss_fault(self, channel: str) -> None:
+        self.rt.controller.dismiss_fault(channel)
+        self.refresh_banners()
+
     def _leads_changed(self) -> None:
         self._dirty = True
         if self.isVisible():
@@ -205,6 +257,8 @@ class OutreachPage(Page):
         self.conn.set(text if len(text) < 44 else text[:41] + "…", role=role)
 
     def refresh_all(self) -> None:
+        self.refresh_banners()
+        self.status.refresh_now()
         for v in self.views.values():
             v.refresh_all()
         self._update_badge()
@@ -217,7 +271,7 @@ class OutreachPage(Page):
         if payload.get("channel") in CHANNELS:
             self.show_channel(payload["channel"])
         v = self.view()
-        if payload.get("section") in ("queue", "templates"):
+        if payload.get("section") in ("queue", "templates", "schedules"):
             v.show_section(payload["section"])
         if "campaign_id" in payload:
             v.show_section("queue")

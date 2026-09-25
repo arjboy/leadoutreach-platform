@@ -298,6 +298,9 @@ class DashboardPage(Page):
         qa.body().addStretch(1)
         row2.addWidget(qa, 1)
         lay.addLayout(row2)
+        from ..widgets.status_panel import CompactStatus
+        self.msg_status = CompactStatus(self.ctx)
+        lay.addWidget(self.msg_status)
         lay.addStretch(1)
         return w
 
@@ -309,6 +312,8 @@ class DashboardPage(Page):
 
     def on_show(self) -> None:
         self._greet()
+        if hasattr(self, "msg_status"):
+            self.msg_status.refresh_now()
         if self._dirty:
             self.refresh()
 

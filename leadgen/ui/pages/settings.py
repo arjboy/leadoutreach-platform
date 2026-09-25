@@ -10,7 +10,7 @@ from typing import Any
 from PySide6.QtCore import QTimer, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLineEdit, QPlainTextEdit,
+    QComboBox, QDoubleSpinBox, QFileDialog, QSpinBox, QFrame, QHBoxLayout, QHeaderView, QLineEdit, QPlainTextEdit,
     QScrollArea, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -98,6 +98,20 @@ class GeneralSection(Section):
                                theme.manager().mode)
         self.theme.changed.connect(self._set_theme)
         card.add(_field("Theme", "Match Windows follows your system setting automatically.", self.theme))
+        card.add(divider())
+        self.hist = QSpinBox()
+        self.hist.setRange(0, 3650)
+        self.hist.setSuffix(" days")
+        self.hist.setSpecialValueText("off")
+        self.hist.setValue(ctx.repo.contact_history_days())
+        self.hist.valueChanged.connect(lambda v: ctx.set_setting("outreach.history_days", v))
+        card.add(_field("Do not message the same person again within", "Counts every project and account. Checked "
+                        "when queueing and again right before each send; you can override it when you add leads.",
+                        self.hist))
+        card.add(divider())
+        from ..widgets.background_toggles import BackgroundToggles
+        card.add(_field("Background", "Schedules only run while LeadGen is open. Both options are off until you "
+                        "switch them on.", BackgroundToggles(ctx)))
         self.lay.addWidget(card)
         self.finish()
         self._t = QTimer(self)
@@ -414,6 +428,8 @@ class AboutSection(Section):
         card.add(label("Find local businesses, keep them organised, and reach out at a sensible pace. Your data "
                        "stays on this computer.", "muted", wrap=True))
         self.lay.addWidget(card)
+        from ..widgets.privacy_panel import PrivacyPanel
+        self.lay.addWidget(PrivacyPanel(ctx, collapsible=False))
         keys = Card("Keyboard shortcuts", padding=20, spacing=6)
         for k, d in (("Ctrl K", "Command palette"), ("Ctrl F", "Search"), ("Ctrl E", "Export"),
                      ("Ctrl 1 to 9", "Jump to a page"), ("Ctrl B", "Collapse the sidebar"),
