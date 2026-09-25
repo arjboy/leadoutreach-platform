@@ -33,17 +33,33 @@ class UpdateInfo:
             ver_tuple(self.app_version) < ver_tuple(self.min_supported or "0")
 
 
+def _web_url(u) -> str | None:
+    """Announcement / download links come from the server: keep http(s) only (never file:, smb:, protocol handlers)."""
+    u = str(u or "").strip()
+    return u if u[:8].lower() == "https://" or u[:7].lower() == "http://" else None
+
+
+def _text(v, limit: int):
+    return None if v is None else str(v)[:limit]
+
+
 def store_response_extras(store: LicenseStore, data: dict, now: float) -> None:
     """Persist announcements/release from a successful response (sanitised to known fields)."""
     anns = []
     for a in (data.get("announcements") or [])[:50]:
         if not isinstance(a, dict) or not a.get("id"):
             continue
-        anns.append({k: a.get(k) for k in ("id", "title", "body", "level", "url", "starts_at", "expires_at",
-                                            "min_version", "max_version", "plan")})
+        d = {k: a.get(k) for k in ("id", "title", "body", "level", "url", "starts_at", "expires_at",
+                                   "min_version", "max_version", "plan")}
+        d["url"] = _web_url(d["url"])
+        d["title"], d["body"] = _text(d["title"], 200), _text(d["body"], 4000)
+        anns.append(d)
     rel = data.get("release")
     rel = {k: rel.get(k) for k in ("latest_version", "min_supported", "download_url", "notes", "mandatory")} \
         if isinstance(rel, dict) else None
+    if rel is not None:
+        rel["download_url"] = _web_url(rel["download_url"])
+        rel["notes"] = _text(rel["notes"], 8000)
     store.update_meta(announcements=anns, release=rel, server_time=data.get("server_time"), fetched_at=now)
 
 

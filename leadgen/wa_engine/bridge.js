@@ -40,6 +40,21 @@ const ACK_WAIT_MS = parseInt(process.env.LEADGEN_WA_ACK_WAIT_MS || '1500', 10);
 const MAX_TYPING_MS = 15000;
 const MAX_CHECK_BATCH = 200;
 const STARTED_AT = Date.now();
+// Defence in depth: when the parent names the folder that holds every account's auth state, an authDir outside it is
+// refused (an authenticated caller could otherwise point connect/logout - which wipes the folder - at any directory).
+const AUTH_ROOT = process.env.LEADGEN_WA_AUTH_ROOT ? path.resolve(process.env.LEADGEN_WA_AUTH_ROOT) : '';
+function checkAuthDir(dir) {
+  const abs = path.resolve(String(dir));
+  if (AUTH_ROOT) {
+    const rel = path.relative(AUTH_ROOT, abs);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+      const e = new Error('authDir must be inside the LeadGen WhatsApp accounts folder');
+      e.status = 400; e.code = 'bad_auth_dir';
+      throw e;
+    }
+  }
+  return abs;
+}
 
 // ---------------------------------------------------------------- logging (privacy: see helpers.scrubFields)
 function log(level, event, fields = {}) {
@@ -310,7 +325,7 @@ async function opConnect(id, body) {
   const authDir = String(body?.authDir || a.authDir || '');
   if (!authDir) throw httpError(400, 'no_auth_dir', 'authDir is required');
   if (a.sock && a.authDir === authDir && a.wantConnected) return statusOf(a);
-  a.authDir = path.resolve(authDir);
+  a.authDir = checkAuthDir(authDir);
   a.attempts = 0;
   a.sawQr = false;
   a.versionOutdated = false;
@@ -332,7 +347,7 @@ async function opDisconnect(id) {
 
 async function opLogout(id, body) {
   const a = getAccount(id);
-  if (body?.authDir && !a.authDir) a.authDir = path.resolve(String(body.authDir));
+  if (body?.authDir && !a.authDir) a.authDir = checkAuthDir(body.authDir);
   const sock = a.sock;
   a.wantConnected = false;
   rejectPairWaiters(a, 'logged out');

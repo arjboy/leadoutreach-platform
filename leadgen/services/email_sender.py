@@ -272,7 +272,8 @@ class EmailSender:
             return False, SendError("No email account connected.", "not_connected")
         if account.needs_reauth:
             return False, SendError(f"Sign in again for {account.email}.", "auth")
-        subject = merge(str(_get(item, "subject", "")), lead).strip() or "(no subject)"
+        # the subject is merged from lead data (scraped names): a CR/LF must never reach a header (see build_message)
+        subject = " ".join(merge(str(_get(item, "subject", "")), lead).split()) or "(no subject)"
         body = merge(str(_get(item, "body", "")), lead)
         if not body.strip():
             return False, "Message body is empty."

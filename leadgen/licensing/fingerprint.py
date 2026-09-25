@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -70,6 +71,14 @@ def _read_guid() -> str | None:
         return None
 
 
+def _powershell_exe() -> str:
+    """Absolute path: a bare 'powershell' is searched in the app folder first on Windows, and a portable install
+    lives in a user-writable folder."""
+    root = os.environ.get("SystemRoot", "C:/Windows")
+    p = os.path.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+    return p if os.path.isfile(p) else "powershell"
+
+
 def _read_cim(timeout: float = 10.0) -> dict:
     if sys.platform != "win32":
         return {}
@@ -78,7 +87,7 @@ def _read_cim(timeout: float = 10.0) -> dict:
         si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         si.wShowWindow = 0
         r = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", _PS],
+            [_powershell_exe(), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", _PS],
             capture_output=True, text=True, timeout=timeout, startupinfo=si,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         out = r.stdout.strip()

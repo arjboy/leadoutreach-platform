@@ -31,6 +31,8 @@ if ($Channel -eq "release") {
   if ($pk -notmatch 'PUBLIC_KEY_B64\s*=\s*"([^"]+)"') {
     throw "RELEASE BUILD REFUSED: PUBLIC_KEY_B64 in leadgen\licensing\pubkey.py is empty. Embed the production Ed25519 public key (and SERVER_URL) first; the app would fail closed otherwise."
   }
+  if ($pk -match 'SERVER_URL\s*=\s*"https://([^"/]+)') { $srvHost = $Matches[1] } else { throw "RELEASE BUILD REFUSED: SERVER_URL in leadgen\licensing\pubkey.py must be an https:// address." }
+  if ($srvHost -match '\.invalid$') { throw "RELEASE BUILD REFUSED: SERVER_URL in leadgen\licensing\pubkey.py is still the .invalid placeholder. Set the deployed license server address." }
 }
 
 $exeBase = if ($Channel -eq "dev") { "LeadGen-DEV" } else { "LeadGen" }

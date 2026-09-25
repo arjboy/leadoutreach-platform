@@ -45,9 +45,24 @@ class LicenseStatus:
         return f"{(self.plan or '').capitalize()} license, {d} day{'s' if d != 1 else ''} left"
 
 
+def check_server_url(url: str) -> str:
+    """The license key and hardware hashes travel in these requests: https only (plain http just for a server on this
+    computer, used by dev/tests). Raises LicenseError('network') otherwise."""
+    from urllib.parse import urlsplit
+    p = urlsplit(url)
+    host = (p.hostname or "").lower()
+    if p.scheme == "https" and host:
+        return url
+    if p.scheme == "http" and host in ("127.0.0.1", "localhost", "::1"):
+        return url
+    raise LicenseError("network", "The license server address is not a secure (https) address.")
+
+
 def _default_http(url: str, body: dict, timeout: float):
     import requests
-    r = requests.post(url, json=body, timeout=timeout)
+    check_server_url(url)
+    # no redirects: a 307/308 would replay the POST (with the license key) to wherever the server points
+    r = requests.post(url, json=body, timeout=timeout, allow_redirects=False)
     try:
         data = r.json()
     except ValueError:

@@ -372,6 +372,8 @@ def get_credentials(account: Account, repo=None):
 # SMTP
 # ---------------------------------------------------------------------------
 def friendly_smtp_error(e: BaseException, host: str = "", provider_hint: str = "") -> str:
+    if isinstance(e, EmailAuthError):
+        return str(e)
     if isinstance(e, smtplib.SMTPAuthenticationError):
         return ("The server rejected the username or password. Most providers (Gmail, Yahoo, Outlook with 2FA) "
                 "need an app password instead of your normal password; enable 2-step verification and "
@@ -392,7 +394,15 @@ def friendly_smtp_error(e: BaseException, host: str = "", provider_hint: str = "
     return f"SMTP error ({type(e).__name__})."
 
 
+_LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1", "[::1]")
+
+
 def open_smtp(host: str, port: int, security: str, timeout: float = 20.0) -> smtplib.SMTP:
+    if security not in ("ssl", "starttls") and (host or "").strip().lower() not in _LOOPBACK_HOSTS:
+        # Never log in / send over an unencrypted connection to a remote server: the password and the message would
+        # cross the network in clear text. Plain SMTP is only allowed to this computer (local relays, test servers).
+        raise EmailAuthError("Unencrypted SMTP is only allowed for a server on this computer. "
+                             "Choose SSL or STARTTLS for " + (host or "this server") + ".")
     if security == "ssl":
         return smtplib.SMTP_SSL(host, port, timeout=timeout, context=ssl.create_default_context())
     s = smtplib.SMTP(host, port, timeout=timeout)

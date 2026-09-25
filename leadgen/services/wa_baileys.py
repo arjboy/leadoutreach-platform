@@ -109,7 +109,8 @@ def kill_tree(proc: subprocess.Popen | None) -> None:
         return
     try:
         if os.name == "nt":
-            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=10,
+            subprocess.run([os.path.join(os.environ.get("SystemRoot", r"C:/Windows"), "System32", "taskkill.exe"),
+                            "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=10,
                            creationflags=0x08000000)
         else:
             proc.kill()
@@ -251,7 +252,8 @@ class WaEngine:
             self._stopping = False
             node, script = self._resolve()
             self.token = secrets.token_urlsafe(32)
-            env = {**os.environ, **self._extra_env, "LEADGEN_WA_TOKEN": self.token, "NODE_NO_WARNINGS": "1"}
+            env = {**os.environ, "LEADGEN_WA_AUTH_ROOT": str(paths.wa_accounts_dir()), **self._extra_env,
+                   "LEADGEN_WA_TOKEN": self.token, "NODE_NO_WARNINGS": "1"}
             flags = 0x08000000 | 0x00000200 if os.name == "nt" else 0  # no console window, own process group
             try:
                 proc = subprocess.Popen([str(node), str(script)], cwd=str(script.parent), env=env,
