@@ -8,7 +8,7 @@ import re
 import time
 
 from . import keys, tokens
-from .config import TERM_SECONDS, Settings
+from .config import CUSTOM_MAX_SECONDS, CUSTOM_MIN_SECONDS, TERM_SECONDS, Settings
 from .matching import machines_match
 from .ratelimit import SlidingWindow
 from .storage import Storage
@@ -108,11 +108,17 @@ class Service:
             lic = self.db.one("SELECT * FROM licenses WHERE id=?", (lic["id"],))
         return lic
 
+    def _token_expiry(self, lic: dict, now: int) -> int:
+        exp = now + int(self.s.grace_days * 86400)
+        if lic["plan"] == "custom" and lic["expires_at"] is not None:
+            exp = min(exp, lic["expires_at"])  # offline grace never extends a custom license past its expiry
+        return exp
+
     def _token(self, lic: dict, now: int) -> str:
         payload = {
             "v": 1, "license_id": f"lic_{lic['id']}", "plan": lic["plan"],
             "machine_hash": lic["machine_hash"], "parts": json.loads(lic["machine_parts_json"] or "{}"),
-            "issued_at": now, "token_expires_at": now + int(self.s.grace_days * 86400),
+            "issued_at": now, "token_expires_at": self._token_expiry(lic, now),
             "license_expires_at": lic["expires_at"], "features": list(self.s.features),
             "engine_key": __import__("base64").b64encode(self.s.engine_key).decode(),
             "offline_grace_days": self.s.grace_days,
@@ -148,7 +154,8 @@ class Service:
     def _ok(self, lic: dict, now: int, app_version: str) -> dict:
         return {"token": self._token(lic, now),
                 "license": {"plan": lic["plan"], "status": lic["status"],
-                            "activated_at": lic["activated_at"], "expires_at": lic["expires_at"]},
+                            "activated_at": lic["activated_at"], "expires_at": lic["expires_at"],
+                            **({"term_seconds": lic["term_seconds"]} if lic["plan"] == "custom" else {})},
                 "announcements": self._announcements(lic, now, app_version),
                 "release": self._release(app_version), "server_time": now}
 
@@ -189,7 +196,7 @@ class Service:
             if lic["activated_at"] is not None:
                 expires = lic["expires_at"]  # admin-reset: keep the running term clock
             else:
-                term = TERM_SECONDS[lic["plan"]]
+                term = lic["term_seconds"] if lic["plan"] == "custom" else TERM_SECONDS[lic["plan"]]
                 expires = now + term if term is not None else None
             n = self.db.x(
                 "UPDATE licenses SET status='active', activated_at=?, expires_at=?, machine_hash=?, "
@@ -305,9 +312,15 @@ class Service:
         self.db.log(lid, self.now(), "admin_set_transfers", None, "admin", None, f"ok:{lic['transfers_remaining']}->{value}")
 
     def generate(self, count: int, plan: str, notes: str = "", redeem_by: int | None = None,
-                 transfers: int | None = None) -> list[tuple[int, str]]:
+                 transfers: int | None = None, term_seconds: int | None = None) -> list[tuple[int, str]]:
         if plan not in TERM_SECONDS:
-            raise ValueError("plan must be week|year|lifetime")
+            raise ValueError("plan must be week|year|lifetime|custom")
+        if plan == "custom":
+            if (not isinstance(term_seconds, int) or isinstance(term_seconds, bool)
+                    or not CUSTOM_MIN_SECONDS <= term_seconds <= CUSTOM_MAX_SECONDS):
+                raise ValueError("a custom plan needs term_seconds between 1 hour and 10 years")
+        else:
+            term_seconds = None
         if transfers is not None and (not isinstance(transfers, int) or not 0 <= transfers <= 100):
             raise ValueError("transfers must be an integer 0-100")
         out = []
@@ -315,7 +328,8 @@ class Service:
             while True:
                 k = keys.generate_key()
                 try:
-                    lid = self.db.insert_license(keys.hash_key(k, self.s.hmac_secret), plan, redeem_by, notes, self.now(), transfers)
+                    lid = self.db.insert_license(keys.hash_key(k, self.s.hmac_secret), plan, redeem_by, notes, self.now(), transfers,
+                                              term_seconds)
                     break
                 except Exception:  # hash collision: astronomically unlikely
                     continue

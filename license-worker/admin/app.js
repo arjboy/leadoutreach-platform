@@ -1,5 +1,5 @@
 import {
-  h, clear, fmtNum, fmtCompact, fmtDate, fmtDateTime, ago, inDays, planBadge, statusBadge, maskKey, PLAN_LABEL,
+  h, clear, fmtNum, fmtCompact, fmtDate, fmtDateTime, ago, inDays, planBadge, planText, termLabel, statusBadge, maskKey, PLAN_LABEL,
   toast, copyText, download, csvEscape, dialog, confirmDialog, lineChart, barChart, hbars, stackBar, icons,
 } from "./ui.js";
 
@@ -73,7 +73,7 @@ function showLogin(error) {
 // -------------------------------------------------------------------- shell
 const NAV = [
   ["overview", "Overview", icons.overview], ["licenses", "Licenses", icons.licenses], ["devices", "Devices", icons.devices],
-  ["announcements", "Announcements", icons.announce], ["releases", "Releases", icons.releases], ["audit", "Audit log", icons.audit],
+  ["announcements", "Announcements", icons.announce], ["releases", "Releases", icons.releases], ["audit", "Audit log", icons.audit], ["settings", "Settings", icons.settings],
 ];
 let main;
 function shell() {
@@ -142,7 +142,7 @@ async function viewOverview() {
       stackBar([{ label: "active", n: o.licenses.by_status.active, color: "var(--ok)" }, { label: "unused", n: o.licenses.by_status.unused, color: "var(--info)" },
         { label: "expired", n: o.licenses.by_status.expired, color: "var(--warn)" }, { label: "revoked", n: o.licenses.by_status.revoked, color: "var(--bad)" }]),
       h("h3", { style: { margin: "18px 0 8px" } }, "By plan"),
-      stackBar([{ label: "1 week", n: o.licenses.by_plan.week, color: "var(--c3)" }, { label: "1 year", n: o.licenses.by_plan.year, color: "var(--c1)" }, { label: "lifetime", n: o.licenses.by_plan.lifetime, color: "var(--c2)" }]))));
+      stackBar([{ label: "1 week", n: o.licenses.by_plan.week, color: "var(--c3)" }, { label: "1 year", n: o.licenses.by_plan.year, color: "var(--c1)" }, { label: "lifetime", n: o.licenses.by_plan.lifetime, color: "var(--c2)" }, { label: "custom", n: o.licenses.by_plan.custom || 0, color: "var(--c4)" }]))));
 
   const sums = (k) => ser.series.reduce((a, x) => a + x[k], 0);
   body.append(h("div", { class: "grid-2" },
@@ -160,7 +160,7 @@ async function viewOverview() {
   body.append(h("div", { class: "grid-2" },
     h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", null, "Recent activations")),
       table([
-        { label: "Key", render: (r) => h("span", { class: "mono" }, "…" + r.key_hint) }, { label: "Plan", render: (r) => planBadge(r.plan) },
+        { label: "Key", render: (r) => h("span", { class: "mono" }, "…" + r.key_hint) }, { label: "Plan", render: (r) => planBadge(r.plan, r.term_seconds) },
         { label: "Customer", render: (r) => r.customer_name || h("span", { class: "muted" }, "-") },
         { label: "When", render: (r) => ago(r.ts) }, { label: "Country", render: (r) => r.country || "-" }, { label: "Version", render: (r) => r.app_version || "-" },
       ], o.recent_activations, { empty: "No activations yet", onRow: (r) => (location.hash = "#/licenses/" + r.id) })),
@@ -177,7 +177,7 @@ const licState = { q: "", status: "", plan: "", offset: 0, batch: "" };
 async function viewLicenses() {
   const searchBox = h("input", { class: "input", type: "search", placeholder: "Search customer, e-mail, note, id, key ending...", value: licState.q, "aria-label": "Search licenses", style: { maxWidth: "340px" } });
   const status = h("select", { class: "input", "aria-label": "Filter by status", style: { width: "auto" } }, ["", "unused", "active", "expired", "revoked"].map((v) => h("option", { value: v, selected: v === licState.status }, v ? "Status: " + v : "All statuses")));
-  const plan = h("select", { class: "input", "aria-label": "Filter by plan", style: { width: "auto" } }, ["", "week", "year", "lifetime"].map((v) => h("option", { value: v, selected: v === licState.plan }, v ? "Plan: " + PLAN_LABEL[v] : "All plans")));
+  const plan = h("select", { class: "input", "aria-label": "Filter by plan", style: { width: "auto" } }, ["", "week", "year", "lifetime", "custom"].map((v) => h("option", { value: v, selected: v === licState.plan }, v ? "Plan: " + PLAN_LABEL[v] : "All plans")));
   main.append(pageHead("Licenses", "Every key you have generated. Raw keys are never stored, only their hashes.",
     h("button", { class: "btn primary", onclick: () => generateDialog(reload) }, "+ Generate keys")));
   main.append(h("div", { class: "row", style: { marginBottom: "14px" } }, searchBox, status, plan,
@@ -203,10 +203,10 @@ async function viewLicenses() {
 function licenseTable(rows, reload) {
   return table([
     { label: "Key", render: (l) => h("span", { class: "mono" }, "…" + l.key_hint) },
-    { label: "Plan", render: (l) => planBadge(l.plan) }, { label: "Status", render: (l) => statusBadge(l.status) },
+    { label: "Plan", render: (l) => planBadge(l.plan, l.term_seconds) }, { label: "Status", render: (l) => statusBadge(l.status) },
     { label: "Customer", wrap: true, render: (l) => h("div", null, l.customer_name || h("span", { class: "muted" }, "-"), l.customer_email && h("div", { class: "muted small" }, l.customer_email)) },
     { label: "Last seen", render: (l) => ago(l.last_seen_at) }, { label: "Version", render: (l) => l.app_version || "-" }, { label: "Country", render: (l) => l.last_country || "-" },
-    { label: "Term", render: (l) => l.status === "unused" ? (l.redeem_by ? "redeem by " + fmtDate(l.redeem_by) : "not started") : l.expires_at ? fmtDate(l.expires_at) : "never expires" },
+    { label: "Term", render: (l) => l.status === "unused" && !l.activated_at ? (l.redeem_by ? "redeem by " + fmtDate(l.redeem_by) : "not started") + (l.plan === "custom" ? " (" + termLabel(l.term_seconds) + ")" : "") : l.expires_at ? fmtDate(l.expires_at) + (l.plan === "custom" && l.status === "active" ? " (" + inDays(l.expires_at) + ")" : "") : "never expires" },
     { label: "Transfers", render: (l) => h("span", { title: "used / remaining" }, fmtNum(l.transfers_used) + " used / " + fmtNum(l.transfers_remaining) + " left") },
     { label: "Emailed", render: (l) => l.emailed_at ? h("span", { class: "badge plain active", title: l.emailed_to || "" }, "sent") : h("span", { class: "muted" }, "-") },
     { label: "", cls: "right", render: (l) => h("div", { class: "row", style: { justifyContent: "flex-end", flexWrap: "nowrap" } }, ...rowActions(l, reload)) },
@@ -224,11 +224,25 @@ function rowActions(l, reload) {
 // generate keys dialog + results
 function generateDialog(onDone) {
   let planVal = "year";
-  const seg = h("div", { class: "seg", role: "radiogroup", "aria-label": "Plan" }, [["week", "7 days"], ["year", "1 year"], ["lifetime", "Lifetime"]].map(([v, l]) =>
-    h("button", { type: "button", class: v === planVal ? "on" : "", role: "radio", "aria-checked": v === planVal ? "true" : "false", onclick: (e) => { planVal = v; seg.querySelectorAll("button").forEach((b) => { b.classList.remove("on"); b.setAttribute("aria-checked", "false"); }); e.currentTarget.classList.add("on"); e.currentTarget.setAttribute("aria-checked", "true"); } }, l)));
+  const seg = h("div", { class: "seg", role: "radiogroup", "aria-label": "Plan" }, [["week", "7 days"], ["year", "1 year"], ["lifetime", "Lifetime"], ["custom", "Custom…"]].map(([v, l]) =>
+    h("button", { type: "button", class: v === planVal ? "on" : "", role: "radio", "aria-checked": v === planVal ? "true" : "false", onclick: (e) => { planVal = v; customRow.classList.toggle("hidden", v !== "custom"); updatePreview(); seg.querySelectorAll("button").forEach((b) => { b.classList.remove("on"); b.setAttribute("aria-checked", "false"); }); e.currentTarget.classList.add("on"); e.currentTarget.setAttribute("aria-checked", "true"); } }, l)));
+  const termVal = h("input", { class: "input", type: "number", min: 1, step: "any", value: "1", "aria-label": "Custom term amount", oninput: () => updatePreview() });
+  const termUnit = h("select", { class: "input", "aria-label": "Custom term unit", onchange: () => updatePreview() }, [["hours", "Hours"], ["days", "Days"], ["months", "Months"]].map(([v, l]) => h("option", { value: v, selected: v === "days" }, l)));
+  const termPreview = h("div", { class: "hint", role: "status" });
+  const customRow = h("div", { class: "field hidden" }, h("label", null, "Custom term"),
+    h("div", { class: "row", style: { flexWrap: "nowrap" } }, termVal, termUnit), termPreview);
+  const UNIT_SEC = { hours: 3600, days: 86400, months: 30 * 86400 };
+  const customSeconds = () => Math.round(parseFloat(termVal.value) * UNIT_SEC[termUnit.value]);
+  const termProblem = () => { const s = customSeconds(); return !Number.isFinite(s) ? "Enter a number." : s < 3600 ? "The minimum is 1 hour." : s > 3650 * 86400 ? "The maximum is 10 years." : ""; };
+  function updatePreview() {
+    if (planVal !== "custom") return;
+    const p = termProblem();
+    termPreview.textContent = p || "Expires " + termLabel(customSeconds()) + " after first activation" + (termUnit.value === "months" ? " (a month counts as 30 days)." : ".");
+    termPreview.style.color = p ? "var(--bad)" : "";
+  }
   const qty = h("input", { class: "input", type: "number", min: 1, max: 500, value: "1" });
   const redeem = h("input", { class: "input", type: "date" });
-  const transfers = h("input", { class: "input", type: "number", min: 0, max: 100, placeholder: "Default (year/lifetime 1, week 0)" });
+  const transfers = h("input", { class: "input", type: "number", min: 0, max: 100, placeholder: "Default (0 for terms up to 30 days, else 1)" });
   const name = h("input", { class: "input", placeholder: "Optional" });
   const emails = h("textarea", { class: "input", placeholder: "one address per line - each gets its own key", rows: 3 });
   const note = h("input", { class: "input", placeholder: "Optional internal note" });
@@ -236,6 +250,7 @@ function generateDialog(onDone) {
   const providerMode = config.email_mode === "resend";
   const body = h("div", null,
     h("div", { class: "field" }, h("span", { class: "lbl" }, "Plan"), seg, h("span", { class: "hint" }, "The term starts when the customer first activates the key.")),
+    customRow,
     h("div", { class: "form-grid" },
       h("div", { class: "field" }, h("label", null, "Quantity"), qty),
       h("div", { class: "field" }, h("label", null, "Redeem by (optional)"), redeem, h("span", { class: "hint" }, "Unused keys stop working after this date."))),
@@ -248,6 +263,11 @@ function generateDialog(onDone) {
     { label: "Cancel", onclick: (c) => c() },
     { label: "Generate", kind: "primary", onclick: guard(async (close) => {
       const payload = { plan: planVal, email: email.checked };
+      if (planVal === "custom") {
+        const p = termProblem();
+        if (p) { toast(p, true); return; }
+        payload.term_seconds = customSeconds();
+      }
       const list = emails.value.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
       if (list.length) payload.emails = list; else payload.count = parseInt(qty.value, 10) || 1;
       if (redeem.value) payload.redeem_by = Math.floor(new Date(redeem.value + "T23:59:59").getTime() / 1000);
@@ -261,12 +281,12 @@ function generateDialog(onDone) {
 
 function resultsDialog(r, req) {
   const rows = r.keys;
-  const csv = () => ["key,plan,redeem_by,recipient,batch,email_status", ...rows.map((k) => [k.key, k.plan, k.redeem_by ? new Date(k.redeem_by * 1000).toISOString().slice(0, 10) : "", k.customer_email, r.batch_id, k.email ? k.email.status : ""].map(csvEscape).join(","))].join("\n");
+  const csv = () => ["key,plan,term_seconds,redeem_by,recipient,batch,email_status", ...rows.map((k) => [k.key, k.plan, k.term_seconds || "", k.redeem_by ? new Date(k.redeem_by * 1000).toISOString().slice(0, 10) : "", k.customer_email, r.batch_id, k.email ? k.email.status : ""].map(csvEscape).join(","))].join("\n");
   const list = h("div");
   const drawItem = (k) => {
     const box = h("div", { style: { borderBottom: "1px solid var(--border)", padding: "10px 0" } });
     const head = h("div", { class: "row" },
-      h("span", { class: "keybox grow" }, k.key), planBadge(k.plan), k.customer_email && h("span", { class: "muted small" }, k.customer_email),
+      h("span", { class: "keybox grow" }, k.key), planBadge(k.plan, k.term_seconds), k.customer_email && h("span", { class: "muted small" }, k.customer_email),
       h("button", { class: "btn sm", onclick: () => copyText(k.key, "Key copied") }, "Copy"));
     box.append(head);
     if (k.email) box.append(emailBlock(k));
@@ -287,7 +307,7 @@ function resultsDialog(r, req) {
     return wrap;
   };
   rows.forEach((k) => list.append(drawItem(k)));
-  dialog({ wide: true, title: `${rows.length} key${rows.length === 1 ? "" : "s"} generated`, subtitle: `${PLAN_LABEL[req.plan]} - batch ${r.batch_id}`,
+  dialog({ wide: true, title: `${rows.length} key${rows.length === 1 ? "" : "s"} generated`, subtitle: `${planText(req.plan, req.term_seconds)} - batch ${r.batch_id}`,
     body: h("div", null, h("div", { class: "notice" }, "Copy or download these keys now. For security only their hashes are stored, so they cannot be shown again."), list),
     actions: [
       { label: "Copy all keys", onclick: () => copyText(rows.map((k) => k.key).join("\n"), rows.length + " keys copied") },
@@ -314,11 +334,12 @@ async function viewLicense(id) {
   const dev = d.device;
   const u = l.usage;
   body.append(h("div", { class: "grid-2" },
-    h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", null, "License"), h("div", { class: "row" }, planBadge(l.plan), statusBadge(l.status))),
+    h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", null, "License"), h("div", { class: "row" }, planBadge(l.plan, l.term_seconds), statusBadge(l.status))),
       h("dl", { class: "kv" },
         h("dt", null, "Customer"), h("dd", null, l.customer_name || "-"), h("dt", null, "E-mail"), h("dd", null, l.customer_email || "-"),
         h("dt", null, "Note"), h("dd", null, l.notes || "-"), h("dt", null, "Created"), h("dd", null, fmtDateTime(l.created_at)),
         h("dt", null, "Activated"), h("dd", null, l.activated_at ? fmtDateTime(l.activated_at) : "not yet"),
+        l.plan === "custom" && h("dt", null, "Term"), l.plan === "custom" && h("dd", null, termLabel(l.term_seconds) + " from first activation"),
         h("dt", null, "Expires"), h("dd", null, l.plan === "lifetime" ? "never" : l.expires_at ? fmtDateTime(l.expires_at) + " (" + inDays(l.expires_at) + ")" : l.redeem_by ? "term not started (redeem by " + fmtDate(l.redeem_by) + ")" : "term not started"),
         h("dt", null, "Transfers"), h("dd", null, fmtNum(l.transfers_used) + " used, " + fmtNum(l.transfers_remaining) + " remaining"),
         h("dt", null, "Activations"), h("dd", null, fmtNum(l.activation_count)), h("dt", null, "E-mailed"), h("dd", null, l.emailed_at ? fmtDateTime(l.emailed_at) + (l.emailed_to ? " to " + l.emailed_to : "") : "no"),
@@ -453,7 +474,7 @@ function composer(existing, reload) {
     url: h("input", { class: "input", placeholder: "https:// (optional link)", value: a.url || "" }),
     starts: h("input", { class: "input", type: "datetime-local", value: toLocalInput(a.starts_at) }),
     expires: h("input", { class: "input", type: "datetime-local", value: toLocalInput(a.expires_at) }),
-    plan: h("select", { class: "input" }, [["", "Everyone"], ["week", "1 week"], ["year", "1 year"], ["lifetime", "Lifetime"]].map(([v, l]) => h("option", { value: v, selected: v === (a.plan || "") }, l))),
+    plan: h("select", { class: "input" }, [["", "Everyone"], ["week", "1 week"], ["year", "1 year"], ["lifetime", "Lifetime"], ["custom", "Custom"]].map(([v, l]) => h("option", { value: v, selected: v === (a.plan || "") }, l))),
     min: h("input", { class: "input", placeholder: "e.g. 1.0.0", value: a.min_version || "" }),
     max: h("input", { class: "input", placeholder: "e.g. 1.2.9", value: a.max_version || "" }),
   };
@@ -526,8 +547,36 @@ async function viewAudit() {
     { label: "Mode", render: (r) => r.mode }, { label: "Status", render: (r) => h("span", { class: "badge plain " + (r.status === "failed" ? "revoked" : r.status === "sent" ? "active" : "") }, r.status) }, { label: "Error", wrap: true, render: (r) => r.error || "" }], e.entries, { empty: "No e-mails prepared or sent yet." }));
 }
 
+// ------------------------------------------------------------------ settings
+async function viewSettings() {
+  main.append(pageHead("Settings", "Security for this dashboard."));
+  const rotate = h("button", { class: "btn danger", onclick: guard(async () => {
+    const ok = await confirmDialog("Rotate the admin token?",
+      "A new admin token will be generated. The current token (and the ADMIN_TOKEN secret) stops working immediately, and the new one is shown only once - " +
+      "you will not be able to see it again. You stay signed in on this tab.", "Rotate token", true);
+    if (!ok) return;
+    const r = await api("POST", "/admin-token/rotate");
+    token = r.token; store.set("lg_admin_token", token); // swap now: the old token is already dead. sessionStorage only.
+    revealToken(r.token);
+  }) }, "Rotate admin token");
+  main.append(h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", null, "Admin token")),
+    h("p", { class: "muted", style: { margin: "0 0 14px" } }, "Rotating replaces the token used to sign in here and to call the admin API. Only a salted hash of the new token is stored on the server."),
+    rotate));
+}
+function revealToken(newToken) {
+  const saved = h("input", { type: "checkbox" });
+  const done = h("button", { class: "btn primary", disabled: true, onclick: () => d.close() }, "Done");
+  saved.addEventListener("change", () => { done.disabled = !saved.checked; });
+  const d = dialog({ title: "Your new admin token", subtitle: "Shown once - it cannot be retrieved later.",
+    body: h("div", null,
+      h("div", { class: "notice" }, "Save it in a password manager now. The old token no longer works. If you lose this one, follow the recovery steps in DEPLOY.md."),
+      h("div", { class: "row" }, h("span", { class: "keybox grow", style: { wordBreak: "break-all" } }, newToken), h("button", { class: "btn sm", onclick: () => copyText(newToken, "Token copied") }, "Copy")),
+      h("label", { class: "check", style: { marginTop: "14px" } }, saved, "I have saved the new token")),
+    actions: [{ el: done }] });
+}
+
 // -------------------------------------------------------------------- router
-const VIEWS = { overview: viewOverview, licenses: viewLicenses, devices: viewDevices, announcements: viewAnnouncements, releases: viewReleases, audit: viewAudit };
+const VIEWS = { settings: viewSettings, overview: viewOverview, licenses: viewLicenses, devices: viewDevices, announcements: viewAnnouncements, releases: viewReleases, audit: viewAudit };
 let renderSeq = 0;
 async function route() {
   if (!token || !main) return;

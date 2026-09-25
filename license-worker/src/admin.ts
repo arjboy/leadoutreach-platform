@@ -3,9 +3,29 @@ import { generateKey, hashKey, normalizeKey, shortHash } from "./keys";
 import { hit, peek } from "./ratelimit";
 import { deviceList, heavyUsers, materializeExpiry, overview, series } from "./stats";
 import type { Env, LicenseRow } from "./types";
-import { VERSION_RE, json, log, newId, nowSec, readTextCapped, timingSafeEqualStr } from "./util";
+import { CUSTOM_MAX_SECONDS, CUSTOM_MIN_SECONDS, VERSION_RE, b64u, ctEqual, json, log, newId, nowSec, readTextCapped, timingSafeEqualStr } from "./util";
 
-const PLANS = ["week", "year", "lifetime"];
+const PLANS = ["week", "year", "lifetime", "custom"];
+const UNIT_SECONDS: Record<string, number> = { hours: 3600, days: 86400, months: 30 * 86400 };
+
+/** Custom term from `term_seconds`, or `term_value` + `term_unit` (hours|days|months; a month is 30 days). */
+function parseTerm(b: Record<string, any>): number {
+  let secs: number;
+  if (b.term_seconds !== undefined && b.term_seconds !== null) {
+    secs = b.term_seconds;
+  } else if (b.term_value !== undefined && b.term_value !== null) {
+    const u = UNIT_SECONDS[b.term_unit];
+    if (!u) throw bad("term_unit must be hours, days or months");
+    if (typeof b.term_value !== "number" || !Number.isFinite(b.term_value) || b.term_value <= 0) throw bad("term_value must be a positive number");
+    secs = Math.round(b.term_value * u);
+  } else {
+    throw bad("A custom plan needs term_seconds (or term_value and term_unit)");
+  }
+  if (typeof secs !== "number" || !Number.isInteger(secs) || secs < CUSTOM_MIN_SECONDS || secs > CUSTOM_MAX_SECONDS) {
+    throw bad("The custom term must be between 1 hour and 10 years");
+  }
+  return secs;
+}
 const EMAIL_RE = /^[^\s@<>"]{1,64}@[^\s@<>"]{1,190}\.[^\s@<>"]{2,24}$/;
 
 class HttpError extends Error {
@@ -110,7 +130,8 @@ const like = (s: string) => "%" + s.replace(/[\\%_]/g, (m) => "\\" + m) + "%";
 async function generate(c: AC) {
   const b = await body(c.req);
   const plan = b.plan;
-  if (!PLANS.includes(plan)) throw bad("plan must be week, year or lifetime");
+  if (!PLANS.includes(plan)) throw bad("plan must be week, year, lifetime or custom");
+  const termSecs = plan === "custom" ? parseTerm(b) : null;
   const recipients: (string | null)[] = [];
   if (Array.isArray(b.emails) && b.emails.length) {
     if (b.emails.length > 200) throw bad("At most 200 recipients per request");
@@ -124,7 +145,7 @@ async function generate(c: AC) {
   const customerEmail = optEmail(b.customer_email);
   const note = optStr(b.note, 500, "note");
   const wantEmail = b.email === true;
-  const transfers = b.transfers === undefined || b.transfers === null ? (plan === "week" ? 0 : 1) : b.transfers;
+  const transfers = b.transfers === undefined || b.transfers === null ? (plan === "week" || (termSecs !== null && termSecs <= 30 * 86400) ? 0 : 1) : b.transfers;
   if (!Number.isInteger(transfers) || transfers < 0 || transfers > 100) throw bad("transfers must be an integer 0-100");
   const batchId = newId("batch");
 
@@ -140,12 +161,12 @@ async function generate(c: AC) {
   }
   const ins = rows.map((r) =>
     c.env.DB.prepare(
-      `INSERT INTO licenses (id, key_hash, key_hint, plan, status, redeem_by, created_at, customer_name, customer_email, notes, batch_id, transfers_remaining)
-       VALUES (?1,?2,?3,?4,'unused',?5,?6,?7,?8,?9,?10,?11)`,
-    ).bind(r.id, r.hash, r.key.slice(-4), plan, redeemBy, c.now, customerName, r.to, note, batchId, transfers),
+      `INSERT INTO licenses (id, key_hash, key_hint, plan, status, redeem_by, created_at, customer_name, customer_email, notes, batch_id, transfers_remaining, term_seconds)
+       VALUES (?1,?2,?3,?4,'unused',?5,?6,?7,?8,?9,?10,?11,?12)`,
+    ).bind(r.id, r.hash, r.key.slice(-4), plan, redeemBy, c.now, customerName, r.to, note, batchId, transfers, termSecs),
   );
   for (let i = 0; i < ins.length; i += 50) await c.env.DB.batch(ins.slice(i, i + 50));
-  await audit(c, "generate_keys", batchId, { count, plan, redeem_by: redeemBy, transfers, emailed: wantEmail });
+  await audit(c, "generate_keys", batchId, { count, plan, term_seconds: termSecs, redeem_by: redeemBy, transfers, emailed: wantEmail });
 
   const keys = [];
   for (const r of rows) {
@@ -153,6 +174,7 @@ async function generate(c: AC) {
       id: r.id,
       key: r.key,
       plan,
+      ...(termSecs !== null ? { term_seconds: termSecs } : {}),
       redeem_by: redeemBy,
       transfers,
       customer_email: r.to,
@@ -160,7 +182,7 @@ async function generate(c: AC) {
     if (wantEmail) {
       item.email = await deliverKey(
         c.env,
-        { id: r.id, plan, redeem_by: redeemBy, customer_name: customerName, customer_email: r.to },
+        { id: r.id, plan, term_seconds: termSecs, redeem_by: redeemBy, customer_name: customerName, customer_email: r.to },
         r.key,
         r.to,
       );
@@ -366,7 +388,7 @@ function parseAnnouncement(b: Record<string, any>, now: number) {
   const expiresAt = optEpoch(b.expires_at, "expires_at");
   if (expiresAt !== null && expiresAt <= startsAt) throw bad("expires_at must be after starts_at");
   const plan = b.plan ?? null;
-  if (plan !== null && plan !== "" && !PLANS.includes(plan)) throw bad("plan must be week, year, lifetime or empty");
+  if (plan !== null && plan !== "" && !PLANS.includes(plan)) throw bad("plan must be week, year, lifetime, custom or empty");
   return {
     title,
     body: text,
@@ -453,6 +475,40 @@ async function auditLog(c: AC) {
   return json({ entries: r.results });
 }
 
+// ------------------------------------------------------------ admin token rotation
+
+const adminTokenHash = (env: Env, token: string) => hashKey("admin-token-v1:" + token, env.KEY_HMAC_SECRET);
+
+async function rotateAdminToken(c: AC) {
+  // Hard limit (global, not per IP): 5 rotations per hour.
+  const wait = await hit(c.env, "adminrotate", 3600, 5);
+  if (wait) throw new HttpError(429, "rate_limited", "Too many token rotations", { "retry-after": String(wait) });
+  const raw = new Uint8Array(32);
+  crypto.getRandomValues(raw);
+  const token = b64u(raw);
+  const country = (c.req.headers.get("cf-ipcountry") || "").slice(0, 2).toUpperCase() || null;
+  // one active credential: replace any previous one atomically
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM admin_credentials"),
+    c.env.DB.prepare("INSERT INTO admin_credentials (token_hash, created_at, created_by_ip_country) VALUES (?1,?2,?3)").bind(
+      await adminTokenHash(c.env, token),
+      c.now,
+      country,
+    ),
+  ]);
+  await audit(c, "rotate_admin_token", null, { country }); // never the token itself
+  return json({ token, note: "Shown once. The previous token no longer works." }, 200);
+}
+
+/** True when `presented` is the current admin token (a DB credential, if any, replaces the ADMIN_TOKEN secret). */
+async function adminTokenValid(env: Env, presented: string): Promise<boolean> {
+  if (!presented) return false;
+  const cred = await env.DB.prepare("SELECT token_hash FROM admin_credentials ORDER BY id DESC LIMIT 1").first<{ token_hash: string }>();
+  if (cred) return ctEqual(await adminTokenHash(env, presented), cred.token_hash);
+  const configured = !!env.ADMIN_TOKEN && env.ADMIN_TOKEN.length >= 16;
+  return (await timingSafeEqualStr(presented, configured ? env.ADMIN_TOKEN : "disabled")) && configured;
+}
+
 // --------------------------------------------------------------------- router
 
 async function route(c: AC, path: string): Promise<Response> {
@@ -517,12 +573,17 @@ async function route(c: AC, path: string): Promise<Response> {
       }
     }
   }
+  if (s0 === "admin-token" && seg[1] === "rotate" && seg.length === 2) {
+    if (m !== "POST") throw new HttpError(405, "method_not_allowed");
+    return await rotateAdminToken(c);
+  }
   if (s0 === "email-template" && m === "POST") {
     // Render-only helper for the dashboard's "generated keys" dialog (no key is stored or logged).
     const b = await body(c.req);
     const key = await normalizeKey(b.key);
     if (!key || !PLANS.includes(b.plan)) throw bad("key and plan are required");
-    return json({ email: renderKeyEmail(c.env, { key, plan: b.plan, redeem_by: optEpoch(b.redeem_by, "redeem_by"), customer_name: optStr(b.customer_name, 120, "customer_name") }) });
+    const tsec = b.plan === "custom" ? parseTerm(b) : null;
+    return json({ email: renderKeyEmail(c.env, { key, plan: b.plan, term_seconds: tsec, redeem_by: optEpoch(b.redeem_by, "redeem_by"), customer_name: optStr(b.customer_name, 120, "customer_name") }) });
   }
   if (s0 === "announcements") {
     return announcements(c, seg[1] ?? null);
@@ -551,8 +612,7 @@ export async function handleAdmin(req: Request, env: Env, url: URL): Promise<Res
     }
     const auth = req.headers.get("authorization") || "";
     const presented = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
-    const configured = env.ADMIN_TOKEN && env.ADMIN_TOKEN.length >= 16;
-    const ok = (await timingSafeEqualStr(presented, configured ? env.ADMIN_TOKEN : "\u0000disabled")) && !!configured && !!presented;
+    const ok = await adminTokenValid(env, presented);
     if (!ok) {
       await hit(env, "adminfail:" + ipHash, 900, 1_000_000);
       await c.env.DB.prepare("INSERT INTO admin_audit (ts, actor, action, target, detail_json, ip_hash) VALUES (?1,'anonymous','auth_failed',NULL,NULL,?2)")

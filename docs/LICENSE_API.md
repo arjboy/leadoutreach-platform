@@ -45,6 +45,13 @@ key_hash = b437257b41c56dfc38e68a16a06c7b48d9b943468c1c4c499cab900004ac6b2b
 | `week`     | 7 days (604800 s)                      |
 | `year`     | 365 days (31536000 s)                  |
 | `lifetime` | never expires (`expires_at = null`)    |
+| `custom`   | per-key `term_seconds`, 3600 (1 hour) to 315360000 (10 years), chosen when the key is generated |
+
+- `custom` keys: the admin generate request carries `term_seconds` (or `term_value` + `term_unit` in
+  `hours|days|months`, a month being 30 days). Activation and validation responses return
+  `license.plan = "custom"` plus `license.term_seconds`. `custom` is a plan like the others: the term clock starts at
+  first activation, `expires_at = activated_at + term_seconds`, and the term clock survives transfers/reset-device.
+  Clients show it as "Custom license, N days left" (hours when under 24 hours remain).
 
 - The term clock **starts at first activation** (`activated_at`), not at key creation.
 - A key may carry an optional `redeem_by` (epoch). An `unused` key past `redeem_by` behaves
@@ -56,7 +63,7 @@ key_hash = b437257b41c56dfc38e68a16a06c7b48d9b943468c1c4c499cab900004ac6b2b
   by `transfers_remaining`) or an admin **reset-device** (support case, audit-logged). Both clear the binding: machine fields are nulled and `status`
   returns to `unused` but `activated_at`/`expires_at` are KEPT, so a re-bind does NOT restart the
   term clock (bind logic: if `activated_at` is already set, keep the existing `expires_at`).
-- **Transfers**: each license has `transfers_remaining` (default 1 for `year`/`lifetime`, 0 for `week`;
+- **Transfers**: each license has `transfers_remaining` (default 1 for `year`/`lifetime`, 0 for `week`, and for `custom` 0 when the term is 30 days or less, else 1;
   settable at generation and editable later by an admin) and `transfers_used`. A successful customer
   deactivate spends one; admin reset-device does not.
 - Admin `extend` adds days to `expires_at` (from `now` if already expired) and revives an
@@ -133,7 +140,7 @@ validating (`machine_mismatch`).
 ```json
 {
   "token": "LGT1.<b64url payload>.<b64url sig>",
-  "license": { "plan": "week|year|lifetime", "status": "active", "activated_at": 1700000000, "expires_at": 1700604800 },
+  "license": { "plan": "week|year|lifetime|custom", "status": "active", "activated_at": 1700000000, "expires_at": 1700604800 },
   "announcements": [ { "id": "a1", "title": "...", "body": "...", "level": "info|warning|critical",
                         "url": "https://..." , "starts_at": 1700000000, "expires_at": null,
                         "min_version": "1.0.0", "max_version": null, "plan": null } ],
@@ -143,7 +150,7 @@ validating (`machine_mismatch`).
 }
 ```
 
-`expires_at` is `null` for `lifetime`. `announcements` may be empty; the server should already
+`expires_at` is `null` for `lifetime`. `term_seconds` is present only for `custom`. `announcements` may be empty; the server should already
 filter by `starts_at <= now < expires_at`, plan and `app_version` (client filters again). `url`,
 `expires_at`, `min_version`, `max_version`, `plan` may be `null`/absent. `release` may be `null`.
 `mandatory` = the client must update (also implied when `app_version < min_supported`).
@@ -186,6 +193,8 @@ the verifier NEVER re-serializes JSON). The Worker can use WebCrypto Ed25519. Th
 - `token_expires_at = issued_at + offline_grace_days * 86400` (default 7 days). The client treats
   `token_expires_at` as the end of the offline grace period.
 - `license_expires_at` is `null` for `lifetime`.
+- For `custom` licenses the server caps `token_expires_at` at `license_expires_at`, so the offline grace period never
+  extends a custom license past its own expiry (the client independently treats `now >= license_expires_at` as expired).
 - `engine_key` decrypts the protected engine bundle (see LICENSING.md section 5). It is one secret
   per release channel (`ENGINE_KEY`, 32 bytes) held by the server.
 

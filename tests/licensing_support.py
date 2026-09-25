@@ -62,8 +62,8 @@ class Env:
         self.http = TestClient(self.app)
         self._n = 0
 
-    def key(self, plan="year", notes=""):
-        return self.svc.generate(1, plan, notes)[0]  # (id, raw key)
+    def key(self, plan="year", notes="", term_seconds=None, transfers=None):
+        return self.svc.generate(1, plan, notes, None, transfers, term_seconds)[0]  # (id, raw key)
 
     def post(self, path, body, ip=None):
         return self.http.post(path, json=body)

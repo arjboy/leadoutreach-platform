@@ -31,10 +31,12 @@ def main(argv=None) -> int:
     sub.add_parser("pubkey", help="print the public signing key (embed in leadgen/licensing/pubkey.py)")
     g = sub.add_parser("generate", help="create keys; raw keys are printed ONCE as CSV")
     g.add_argument("--count", type=int, default=1)
-    g.add_argument("--plan", default="year", choices=["week", "year", "lifetime"])
+    g.add_argument("--plan", default="year", choices=["week", "year", "lifetime", "custom"])
+    g.add_argument("--term-hours", type=float, help="custom plan: term in hours (1 hour .. 10 years)")
+    g.add_argument("--term-days", type=float, help="custom plan: term in days")
     g.add_argument("--notes", default="")
     g.add_argument("--redeem-by-days", type=int)
-    g.add_argument("--transfers", type=int, help="allowed customer transfers (default: week 0, year/lifetime 1)")
+    g.add_argument("--transfers", type=int, help="allowed customer transfers (default: 0 for week and custom terms up to 30 days, else 1)")
     g.add_argument("--out", help="write CSV to this file instead of stdout")
     ls = sub.add_parser("list")
     ls.add_argument("--status")
@@ -64,7 +66,12 @@ def main(argv=None) -> int:
     if a.cmd == "generate":
         import time
         rb = int(time.time()) + a.redeem_by_days * 86400 if a.redeem_by_days else None
-        rows = svc.generate(a.count, a.plan, a.notes, rb, a.transfers)
+        term = None
+        if a.term_hours is not None:
+            term = round(a.term_hours * 3600)
+        elif a.term_days is not None:
+            term = round(a.term_days * 86400)
+        rows = svc.generate(a.count, a.plan, a.notes, rb, a.transfers, term)
         out = open(a.out, "w", newline="") if a.out else sys.stdout
         w = csv.writer(out)
         w.writerow(["id", "key", "plan", "notes"])

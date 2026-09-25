@@ -4,6 +4,15 @@ export const PLAN_SECONDS: Record<string, number | null> = {
   lifetime: null,
 };
 
+export const CUSTOM_MIN_SECONDS = 3600; // 1 hour
+export const CUSTOM_MAX_SECONDS = 3650 * 86400; // 10 years
+
+/** Term in seconds for a license (null = never expires). */
+export function termSeconds(lic: { plan: string; term_seconds?: number | null }): number | null {
+  if (lic.plan === "custom") return lic.term_seconds ?? null;
+  return PLAN_SECONDS[lic.plan] ?? null;
+}
+
 export const nowSec = () => Math.floor(Date.now() / 1000);
 
 const enc = new TextEncoder();

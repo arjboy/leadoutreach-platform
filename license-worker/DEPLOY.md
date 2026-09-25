@@ -120,8 +120,31 @@ Tokens are verified offline by the client with the embedded public key, so a rot
 4. Old clients keep working only until their last token expires (default 7 days), then must update.
 5. Destroy the old secret.
 
-Rotating `ADMIN_TOKEN`: `wrangler secret put ADMIN_TOKEN`; old sessions stop working immediately.
+Rotating `ADMIN_TOKEN`: `wrangler secret put ADMIN_TOKEN`; old sessions stop working immediately
+(unless a dashboard-rotated token exists, see below: then the secret is ignored).
 Do not rotate `KEY_HMAC_SECRET` unless you intend to re-issue every key.
+
+### Rotating the admin token from the dashboard
+
+Dashboard -> Settings -> "Rotate admin token" generates a new random token, shows it exactly once, and stores only a
+salted hash (HMAC-SHA256 with `KEY_HMAC_SECRET`) in the `admin_credentials` table. While that row exists, ONLY the
+rotated token is accepted; the `ADMIN_TOKEN` secret is ignored. The request is rate limited (5 per hour), audit-logged
+(`rotate_admin_token`) and the token is never logged. Save it in a password manager.
+
+**Recovery if the token is lost** (needs only your Cloudflare login, not the admin token):
+
+```
+npx wrangler d1 execute leadgen-license --remote --command "DELETE FROM admin_credentials"
+```
+
+The `ADMIN_TOKEN` secret works again. If you no longer know it, set a new secret FIRST, then clear the table:
+
+```
+npx wrangler secret put ADMIN_TOKEN
+npx wrangler d1 execute leadgen-license --remote --command "DELETE FROM admin_credentials"
+```
+
+Rotating `KEY_HMAC_SECRET` also invalidates the stored admin credential hash; use the recovery command above.
 
 ## 10. Free-tier headroom (verify current limits at deploy time)
 

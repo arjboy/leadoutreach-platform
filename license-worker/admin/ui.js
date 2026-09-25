@@ -62,8 +62,15 @@ export function inDays(ts, now = Date.now() / 1000) {
   if (d < 86400) return "in " + Math.max(1, Math.round(d / 3600)) + " h";
   return "in " + Math.round(d / 86400) + " d";
 }
-export const PLAN_LABEL = { week: "1 week", year: "1 year", lifetime: "Lifetime" };
-export const planBadge = (p) => h("span", { class: "badge plan" }, PLAN_LABEL[p] || p);
+export const PLAN_LABEL = { week: "1 week", year: "1 year", lifetime: "Lifetime", custom: "Custom" };
+/** "3 hours", "1 day" for a term in seconds (whole days, else hours). */
+export function termLabel(sec) {
+  if (!sec) return "";
+  const [n, u] = sec % 86400 === 0 ? [sec / 86400, "day"] : [Math.round(sec / 3600), "hour"];
+  return n + " " + u + (n === 1 ? "" : "s");
+}
+export const planText = (p, termSeconds) => (p === "custom" && termSeconds ? "Custom (" + termLabel(termSeconds) + ")" : PLAN_LABEL[p] || p);
+export const planBadge = (p, termSeconds) => h("span", { class: "badge plan" }, planText(p, termSeconds));
 export const statusBadge = (st) => h("span", { class: "badge " + st }, st);
 export const maskKey = (hint) => "LGEN-••••-••••-••••-••••-" + hint;
 
@@ -221,6 +228,7 @@ export const icons = {
   announce: () => svgIcon("M4 10v4h3l7 4V6L7 10H4zM17 9a4 4 0 010 6"),
   releases: () => svgIcon("M12 3v12m0 0l-4-4m4 4l4-4M4 19h16"),
   audit: () => svgIcon("M6 3h9l4 4v14H6zM9 12h7M9 16h7M9 8h3"),
+  settings: () => svgIcon("M6 11V8a6 6 0 0112 0v3M5 11h14v10H5zM12 15v2"),
   sun: () => svgIcon("M12 4V2m0 20v-2M4 12H2m20 0h-2M6 6L4.6 4.6M19.4 19.4L18 18M18 6l1.4-1.4M4.6 19.4L6 18M12 8a4 4 0 100 8 4 4 0 000-8z"),
   logout: () => svgIcon("M9 4H5v16h4M16 8l4 4-4 4M20 12H9"),
   check: () => svgIcon("M5 12.5l4.5 4.5L19 7.5", "white", 3),

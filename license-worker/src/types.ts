@@ -5,7 +5,7 @@ export interface Env {
   SIGNING_PRIVATE_KEY: string; // base64 of the 32-byte Ed25519 seed
   KEY_HMAC_SECRET: string; // base64 of 32 bytes
   ENGINE_KEY: string; // base64 of 32 bytes
-  ADMIN_TOKEN: string;
+  ADMIN_TOKEN: string; // ignored once a dashboard-rotated credential exists in admin_credentials
   RESEND_API_KEY?: string;
   // vars
   PUBLISHER_NAME?: string;
@@ -20,7 +20,7 @@ export interface Env {
   ADMIN_RATE_PER_MIN?: string;
 }
 
-export type Plan = "week" | "year" | "lifetime";
+export type Plan = "week" | "year" | "lifetime" | "custom";
 export type Status = "unused" | "active" | "revoked" | "expired";
 
 export interface LicenseRow {
@@ -50,6 +50,7 @@ export interface LicenseRow {
   emailed_to: string | null;
   transfers_remaining: number;
   transfers_used: number;
+  term_seconds: number | null; // plan "custom" only
 }
 
 export interface Machine {

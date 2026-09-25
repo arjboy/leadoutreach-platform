@@ -65,7 +65,7 @@ export async function overview(env: Env, now: number) {
   ]);
   const status: Record<string, number> = { unused: 0, active: 0, revoked: 0, expired: 0 };
   for (const r of byStatus.results as any[]) status[r.status] = r.n;
-  const plan: Record<string, number> = { week: 0, year: 0, lifetime: 0 };
+  const plan: Record<string, number> = { week: 0, year: 0, lifetime: 0, custom: 0 };
   for (const r of byPlan.results as any[]) plan[r.plan] = r.n;
   const ex = (expiring.results as any[])[0];
   const d = (devs.results as any[])[0];

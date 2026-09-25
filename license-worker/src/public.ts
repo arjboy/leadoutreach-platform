@@ -4,7 +4,7 @@ import { machinesMatch } from "./match";
 import { hit, peek } from "./ratelimit";
 import { signToken, verifyToken } from "./tokens";
 import type { Env, LicenseRow, Machine } from "./types";
-import { PLAN_SECONDS, VERSION_RE, dayString, json, log, nowSec, readTextCapped } from "./util";
+import { VERSION_RE, termSeconds, dayString, json, log, nowSec, readTextCapped } from "./util";
 
 const MAX_BODY = 16 * 1024;
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -208,7 +208,9 @@ async function buildSuccess(
     machine_hash: lic.machine_hash,
     parts,
     issued_at: now,
-    token_expires_at: now + grace * 86400,
+    // offline grace never extends a custom license past its own expiry
+    token_expires_at:
+      lic.plan === "custom" && lic.expires_at !== null ? Math.min(now + grace * 86400, lic.expires_at) : now + grace * 86400,
     license_expires_at: lic.expires_at,
     features: FEATURES,
     engine_key: env.ENGINE_KEY,
@@ -222,6 +224,7 @@ async function buildSuccess(
       status: "active",
       activated_at: lic.activated_at,
       expires_at: lic.expires_at,
+      ...(lic.plan === "custom" ? { term_seconds: lic.term_seconds } : {}),
     },
     announcements,
     release,
@@ -378,7 +381,7 @@ async function handleActivate(req: Request, env: Env): Promise<Response> {
   let updateMachine = false;
 
   if (lic.status === "unused") {
-    const term = PLAN_SECONDS[lic.plan];
+    const term = termSeconds(lic);
     const expiresAt = term === null || term === undefined ? null : c.now + term;
     const res = await env.DB.prepare(
       `UPDATE licenses SET status = 'active', machine_hash = ?2, machine_parts_json = ?3,

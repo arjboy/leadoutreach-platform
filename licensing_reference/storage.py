@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS licenses(
   usage_json TEXT,
   notes TEXT,
   transfers_remaining INTEGER NOT NULL DEFAULT 1,
-  transfers_used INTEGER NOT NULL DEFAULT 0
+  transfers_used INTEGER NOT NULL DEFAULT 0,
+  term_seconds INTEGER
 );
 CREATE TABLE IF NOT EXISTS activation_log(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -60,6 +61,9 @@ class Storage:
             self._db.execute("ALTER TABLE licenses ADD COLUMN transfers_used INTEGER NOT NULL DEFAULT 0")
             self._db.execute("UPDATE licenses SET transfers_remaining = 0 WHERE plan = 'week'")
 
+        if "term_seconds" not in cols:  # databases created before custom terms existed
+            self._db.execute("ALTER TABLE licenses ADD COLUMN term_seconds INTEGER")
+
     def close(self):
         self._db.close()
 
@@ -76,14 +80,14 @@ class Storage:
         with self._lock:
             return self._db.execute(sql, args).rowcount
 
-    def insert_license(self, key_hash, plan, redeem_by, notes, now, transfers=None) -> int:
+    def insert_license(self, key_hash, plan, redeem_by, notes, now, transfers=None, term_seconds=None) -> int:
         if transfers is None:
-            transfers = 0 if plan == "week" else 1
+            transfers = 0 if plan == "week" or (term_seconds is not None and term_seconds <= 30 * 86400) else 1
         with self._lock:
             cur = self._db.execute(
-                "INSERT INTO licenses(key_hash,plan,status,redeem_by,created_at,notes,transfers_remaining) "
-                "VALUES(?,?,?,?,?,?,?)",
-                (key_hash, plan, "unused", redeem_by, now, notes, transfers))
+                "INSERT INTO licenses(key_hash,plan,status,redeem_by,created_at,notes,transfers_remaining,term_seconds) "
+                "VALUES(?,?,?,?,?,?,?,?)",
+                (key_hash, plan, "unused", redeem_by, now, notes, transfers, term_seconds))
             return cur.lastrowid
 
     def log(self, license_id, ts, event, machine_hash, ip, app_version, result):

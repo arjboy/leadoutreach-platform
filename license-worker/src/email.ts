@@ -12,17 +12,24 @@ const PLAN_TEXT: Record<string, string> = {
   lifetime: "lifetime (it never expires)",
 };
 
+export function termText(plan: string, termSeconds?: number | null): string {
+  if (plan !== "custom") return PLAN_TEXT[plan] ?? plan;
+  const s = termSeconds ?? 0;
+  const [n, u] = s % 86400 === 0 ? [s / 86400, "day"] : [Math.round(s / 3600), "hour"];
+  return `${n} ${u}${n === 1 ? "" : "s"}`;
+}
+
 export function providerConfigured(env: Env): boolean {
   return !!(env.RESEND_API_KEY && env.FROM_EMAIL);
 }
 
 export function renderKeyEmail(
   env: Env,
-  o: { key: string; plan: string; redeem_by?: number | null; customer_name?: string | null },
+  o: { key: string; plan: string; term_seconds?: number | null; redeem_by?: number | null; customer_name?: string | null },
 ): Rendered {
   const product = env.PRODUCT_NAME || "LeadGen";
   const publisher = env.PUBLISHER_NAME || "Arth";
-  const term = PLAN_TEXT[o.plan] ?? o.plan;
+  const term = termText(o.plan, o.term_seconds);
   const greeting = o.customer_name ? `Hi ${o.customer_name.replace(/[\r\n]/g, " ").slice(0, 80)},` : "Hi,";
   const lines = [
     greeting,
@@ -31,7 +38,7 @@ export function renderKeyEmail(
     "",
     `    ${o.key}`,
     "",
-    `Plan: ${o.plan === "lifetime" ? "Lifetime" : o.plan === "year" ? "1 year" : "1 week"} - valid for ${term}.`,
+    `Plan: ${o.plan === "lifetime" ? "Lifetime" : o.plan === "year" ? "1 year" : o.plan === "custom" ? "Custom" : "1 week"} - valid for ${term}.`,
     "The term starts the first time you activate the key, not when this email is sent.",
   ];
   if (o.redeem_by) {
@@ -86,12 +93,12 @@ export interface EmailOutcome {
 /** Prepare (template mode) or send (provider mode) the key mail and record it in email_log. */
 export async function deliverKey(
   env: Env,
-  lic: Pick<LicenseRow, "id" | "plan" | "redeem_by" | "customer_name" | "customer_email">,
+  lic: Pick<LicenseRow, "id" | "plan" | "term_seconds" | "redeem_by" | "customer_name" | "customer_email">,
   key: string,
   to: string | null,
   fetchImpl: typeof fetch = fetch,
 ): Promise<EmailOutcome> {
-  const rendered = renderKeyEmail(env, { key, plan: lic.plan, redeem_by: lic.redeem_by, customer_name: lic.customer_name });
+  const rendered = renderKeyEmail(env, { key, plan: lic.plan, term_seconds: lic.term_seconds, redeem_by: lic.redeem_by, customer_name: lic.customer_name });
   const now = nowSec();
   let outcome: EmailOutcome;
   if (providerConfigured(env) && to) {

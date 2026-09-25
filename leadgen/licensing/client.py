@@ -1,6 +1,7 @@
 """License client: activate / refresh (heartbeat) / status. No Qt, no UI."""
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass, field
 
@@ -35,14 +36,26 @@ class LicenseStatus:
     def is_lifetime(self) -> bool:
         return self.valid and self.plan == "lifetime"
 
+    @property
+    def is_custom(self) -> bool:
+        return self.plan == "custom"
+
+    def remaining_text(self) -> str:
+        """'3 days', '1 day', '5 hours', '1 hour': hours are used when less than 24 hours remain (custom terms)."""
+        left = max(0.0, self.days_left or 0.0)
+        if self.is_custom and left < 1:
+            h = max(1, math.ceil(left * 24 - 1e-9)) if left > 0 else 0
+            return f"{h} hour{'s' if h != 1 else ''}"
+        d = int(left)
+        return f"{d} day{'s' if d != 1 else ''}"
+
     def summary(self) -> str:
         """Plain-language one-liner for the UI."""
         if not self.valid:
             return self.message or message_for(self.reason)
         if self.is_lifetime:
             return "Lifetime license"
-        d = int(self.days_left or 0)
-        return f"{(self.plan or '').capitalize()} license, {d} day{'s' if d != 1 else ''} left"
+        return f"{(self.plan or '').capitalize()} license, {self.remaining_text()} left"
 
 
 def check_server_url(url: str) -> str:

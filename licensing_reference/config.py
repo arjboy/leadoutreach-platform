@@ -9,7 +9,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 FEATURES = ["core", "whatsapp", "email", "scheduler", "multi_account"]
-TERM_SECONDS = {"week": 7 * 86400, "year": 365 * 86400, "lifetime": None}
+TERM_SECONDS = {"week": 7 * 86400, "year": 365 * 86400, "lifetime": None, "custom": None}  # custom: per-key term_seconds
+CUSTOM_MIN_SECONDS = 3600              # 1 hour
+CUSTOM_MAX_SECONDS = 3650 * 86400      # 10 years
 
 
 def data_dir() -> Path:

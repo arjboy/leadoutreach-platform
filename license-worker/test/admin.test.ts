@@ -253,7 +253,7 @@ describe("usage ingest, rollups and stats", () => {
 
     const o = (await admin("GET", "/stats/overview")).body;
     expect(o.licenses.by_status).toEqual({ unused: 1, active: 1, revoked: 0, expired: 1 });
-    expect(o.licenses.by_plan).toEqual({ week: 1, year: 1, lifetime: 1 });
+    expect(o.licenses.by_plan).toEqual({ week: 1, year: 1, lifetime: 1, custom: 0 });
     expect(o.licenses.total).toBe(3);
     expect(o.licenses.unredeemed).toBe(1);
     expect(o.devices).toMatchObject({ total: 2, active_24h: 1, active_7d: 1, active_30d: 2 });

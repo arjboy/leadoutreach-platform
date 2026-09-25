@@ -735,3 +735,100 @@ def test_deregister_when_server_already_released_signs_out(env):
     env.svc.reset_device(lid, "admin")
     assert c.deregister() is None and c.status().reason == "not_activated"
     assert env.svc.db.one("select * from licenses where id=?", (lid,))["transfers_remaining"] == 1
+
+
+# ----------------------------------------------------------------- custom-term keys
+HOUR = 3600
+
+
+def test_custom_activation_reports_plan_and_summary(env):
+    _, key = env.key("custom", term_seconds=DAY)
+    c = env.client()
+    st = c.activate(key)
+    assert st.valid and st.plan == "custom" and st.expires_at == int(env.clock()) + DAY
+    assert st.summary() == "Custom license, 1 day left"
+    assert env.client(fake_fp(1), name="b").status().reason == "not_activated"
+    _, k3 = env.key("custom", term_seconds=3 * DAY)
+    assert env.client(fake_fp(2), name="d").activate(k3).summary() == "Custom license, 3 days left"
+
+
+def test_custom_summary_uses_hours_under_24h(env):
+    _, key = env.key("custom", term_seconds=5 * HOUR)
+    c = env.client()
+    assert c.activate(key).summary() == "Custom license, 5 hours left"
+    env.clock.advance(4 * HOUR + 30 * 60)
+    assert c.status().summary() == "Custom license, 1 hour left"
+    _, k2 = env.key("custom", term_seconds=HOUR)
+    assert env.client(fake_fp(2), name="b").activate(k2).summary() == "Custom license, 1 hour left"
+    _, k3 = env.key("custom", term_seconds=36 * HOUR)
+    assert env.client(fake_fp(3), name="c").activate(k3).summary() == "Custom license, 1 day left"
+
+
+def test_custom_expiry_boundaries_one_hour_and_one_day(env):
+    for n, secs in enumerate((HOUR, DAY), start=1):
+        _, key = env.key("custom", term_seconds=secs)
+        c = env.client(fake_fp(n), name=f"x{n}")
+        c.activate(key)
+        t0 = env.clock()
+        env.clock.t = t0 + secs - 1
+        assert c.status().valid
+        env.clock.t = t0 + secs
+        st = c.status()
+        assert not st.valid and st.reason == "expired"
+        with pytest.raises(LicenseError) as e:
+            c.refresh()
+        assert e.value.code == "expired"
+
+
+def test_custom_offline_grace_never_extends_past_expiry(env):
+    _, key = env.key("custom", term_seconds=HOUR)
+    c = env.client()
+    c.activate(key)
+    t0 = env.clock()
+    tok = c.store.load().token
+    from leadgen.licensing.token import parse_token
+    p = parse_token(tok, PUB)
+    assert p.token_expires_at == p.license_expires_at == int(t0) + HOUR    # grace capped, not t0 + 7 days
+    env.clock.t = t0 + HOUR + 5                                            # inside the 7 day "grace", past the term
+    assert c.status().reason == "expired"
+    _, k2 = env.key("custom", term_seconds=30 * DAY)
+    c2 = env.client(fake_fp(2), name="b")
+    c2.activate(k2)
+    assert parse_token(c2.store.load().token, PUB).token_expires_at == int(env.clock()) + 7 * DAY
+
+
+def test_custom_term_starts_at_first_activation_and_revoke(env):
+    lid, key = env.key("custom", term_seconds=DAY)
+    env.clock.advance(10 * DAY)                                            # key sat unused
+    c = env.client()
+    assert c.activate(key).valid
+    env.svc.revoke(lid)
+    with pytest.raises(LicenseError) as e:
+        c.refresh()
+    assert e.value.code == "revoked" and not c.status().valid
+
+
+def test_custom_transfers_default_and_term_clock_kept(env):
+    lid, key = env.key("custom", term_seconds=DAY)
+    assert env.svc.db.one("select * from licenses where id=?", (lid,))["transfers_remaining"] == 0
+    lid2, _ = env.key("custom", term_seconds=60 * DAY)
+    assert env.svc.db.one("select * from licenses where id=?", (lid2,))["transfers_remaining"] == 1
+    lid3, key3 = env.key("custom", term_seconds=DAY, transfers=1)
+    c = env.client(fake_fp(1))
+    c.activate(key3)
+    exp = c.status().expires_at
+    assert c.deregister() == 0
+    assert env.client(fake_fp(2), name="b").activate(key3).expires_at == exp   # transfer keeps the clock
+    c0 = env.client(fake_fp(3), name="z")
+    c0.activate(key)
+    with pytest.raises(LicenseError) as e:
+        c0.deregister()
+    assert e.value.code == "no_transfers_left"
+
+
+def test_custom_term_validation_in_reference_server(env):
+    for bad in (None, 0, HOUR - 1, 3650 * DAY + 1, 1.5 * HOUR, True):
+        with pytest.raises(ValueError):
+            env.svc.generate(1, "custom", "", None, None, bad)
+    env.svc.generate(1, "custom", "", None, None, HOUR)
+    env.svc.generate(1, "custom", "", None, None, 3650 * DAY)
