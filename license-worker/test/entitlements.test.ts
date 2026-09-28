@@ -107,6 +107,32 @@ describe("plans", () => {
     expect((await admin("POST", "/plans", planBody({ name: "" }))).status).toBe(400);
     expect((await admin("POST", "/plans", planBody({ term_seconds: undefined, lifetime: true }))).status).toBe(201);
   });
+
+  it("accepts, returns and updates price_display; rejects values over 80 chars", async () => {
+    const seeded = await admin("GET", "/plans");
+    expect(seeded.body.plans.find((p: any) => p.name === "Trial").price_display).toBeNull();
+
+    const c = await admin("POST", "/plans", planBody({ price_display: "₹999 / $12" }));
+    expect(c.status).toBe(201);
+    const id = c.body.id;
+    expect((await admin("GET", `/plans/${id}`)).body.plan.price_display).toBe("₹999 / $12");
+    expect((await admin("GET", "/plans")).body.plans.find((p: any) => p.id === id).price_display).toBe("₹999 / $12");
+
+    expect((await admin("PUT", `/plans/${id}`, { price_display: "₹1499 / $18" })).status).toBe(200);
+    expect((await admin("GET", `/plans/${id}`)).body.plan.price_display).toBe("₹1499 / $18");
+
+    // clearing it back to unset
+    expect((await admin("PUT", `/plans/${id}`, { price_display: null })).status).toBe(200);
+    expect((await admin("GET", `/plans/${id}`)).body.plan.price_display).toBeNull();
+
+    // omitting price_display on update leaves the stored value untouched
+    await admin("PUT", `/plans/${id}`, { price_display: "₹999 / $12" });
+    expect((await admin("PUT", `/plans/${id}`, { name: "Renamed price plan" })).status).toBe(200);
+    expect((await admin("GET", `/plans/${id}`)).body.plan.price_display).toBe("₹999 / $12");
+
+    expect((await admin("POST", "/plans", planBody({ price_display: "x".repeat(81) }))).status).toBe(400);
+    expect((await admin("PUT", `/plans/${id}`, { price_display: "x".repeat(81) })).status).toBe(400);
+  });
 });
 
 describe("generate by plan", () => {

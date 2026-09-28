@@ -1,3 +1,4 @@
+import { parseStored } from "./entitlements";
 import type { Env } from "./types";
 
 const esc = (s: string) =>
@@ -24,7 +25,7 @@ function page(title: string, body: string): string {
 </head>
 <body>
 <header><a class="brand" href="/">LeadOutreach</a>
-<nav><a href="/privacy">Privacy Policy</a><a href="/terms">Terms of Service</a></nav></header>
+<nav><a href="/pricing">Pricing</a><a href="/privacy">Privacy Policy</a><a href="/terms">Terms of Service</a></nav></header>
 <main>
 ${body}
 </main>
@@ -48,7 +49,7 @@ inbox. Details are in the <a href="/privacy">Privacy Policy</a>.</p>
 <h2>Your data stays with you</h2>
 <p>Leads, messages and settings are stored on your computer. Email sign-in tokens are kept in Windows Credential
 Manager. There is no LeadOutreach user account and no advertising.</p>
-<p class="muted">Published by Arth. <a href="/privacy">Privacy Policy</a> &middot; <a href="/terms">Terms of Service</a></p>
+<p class="muted">Published by Arth. <a href="/pricing">Pricing</a> &middot; <a href="/privacy">Privacy Policy</a> &middot; <a href="/terms">Terms of Service</a></p>
 </section>`,
 );
 
@@ -150,9 +151,96 @@ the software.</p>
 
 const PAGES: Record<string, string> = { "/": HOME, "/privacy": PRIVACY, "/terms": TERMS };
 
+// ------------------------------------------------------------------ pricing
+
+/** "3 days", "1 month", "1 year", "Lifetime" for a plan term in seconds. */
+function termText(sec: number | null | undefined): string {
+  if (sec === null || sec === undefined) return "Lifetime";
+  if (sec > 0 && sec % 31536000 === 0) {
+    const n = sec / 31536000;
+    return `${n} year${n === 1 ? "" : "s"}`;
+  }
+  if (sec > 0 && sec % 2592000 === 0) {
+    const n = sec / 2592000;
+    return `${n} month${n === 1 ? "" : "s"}`;
+  }
+  if (sec > 0 && sec % 86400 === 0) {
+    const n = sec / 86400;
+    return `${n} day${n === 1 ? "" : "s"}`;
+  }
+  if (sec > 0 && sec % 3600 === 0) {
+    const n = sec / 3600;
+    return `${n} hour${n === 1 ? "" : "s"}`;
+  }
+  return `${sec} seconds`;
+}
+
+const limitText = (v: number | null | undefined) => (v === null || v === undefined ? "Unlimited" : String(v));
+
+interface PlanRow {
+  id: string;
+  name: string;
+  description: string | null;
+  term_seconds: number | null;
+  price_display: string | null;
+  entitlements_json: string | null;
+}
+
+function planCard(p: PlanRow): string {
+  const ent = parseStored(p.entitlements_json);
+  const price = p.price_display && p.price_display.trim() ? esc(p.price_display.trim()) : `Contact us: {{SUPPORT_EMAIL}}`;
+  const feature = (on: boolean, label: string) => `<li>${esc(label)}: ${on ? "Yes" : "No"}</li>`;
+  return `<div class="plan-card">
+<h2>${esc(p.name)}</h2>
+${p.description ? `<p class="muted">${esc(p.description)}</p>` : ""}
+<p class="plan-term">${esc(termText(p.term_seconds))}</p>
+<p class="plan-price">${price}</p>
+<ul>
+<li>${limitText(ent.limits.leads_per_day)} leads/day</li>
+<li>${limitText(ent.limits.messages_per_day)} messages/day</li>
+<li>${limitText(ent.limits.whatsapp_accounts)} WhatsApp account(s), ${limitText(ent.limits.email_accounts)} email account(s)</li>
+${feature(ent.features.schedules, "Schedules")}
+${feature(ent.features.rotation, "Account rotation")}
+${feature(ent.features.campaigns, "Campaigns")}
+</ul>
+</div>`;
+}
+
+async function renderPricing(env: Env): Promise<string> {
+  let plans: PlanRow[] = [];
+  let notice = "";
+  try {
+    const r = await env.DB.prepare(
+      "SELECT id, name, description, term_seconds, price_display, entitlements_json FROM plans WHERE active = 1 ORDER BY created_at, name",
+    ).all();
+    plans = (r.results as any[] | undefined) ?? [];
+  } catch {
+    notice = `<p class="notice">Pricing is temporarily unavailable — contact {{SUPPORT_EMAIL}}.</p>`;
+  }
+  const cards = plans.map(planCard).join("\n");
+  const body = `<section>
+<h1>Pricing</h1>
+<p>Pick the plan that fits. Every plan includes the LeadOutreach desktop app.</p>
+${notice}
+<div class="plan-grid">
+${cards || (notice ? "" : `<p class="muted">Pricing is being set up. Contact {{SUPPORT_EMAIL}} for details.</p>`)}
+</div>
+</section>`;
+  return fill(page("Pricing", body), env);
+}
+
 /** Public site pages. Returns null when the path is not one. Caller adds security headers. */
-export function handleSite(req: Request, env: Env, path: string): Response | null {
-  const html = PAGES[path.length > 1 ? path.replace(/\/+$/, "") : path];
+export async function handleSite(req: Request, env: Env, path: string): Promise<Response | null> {
+  const clean = path.length > 1 ? path.replace(/\/+$/, "") : path;
+  if (clean === "/pricing") {
+    if (req.method !== "GET" && req.method !== "HEAD")
+      return new Response("Method Not Allowed", { status: 405, headers: { allow: "GET, HEAD" } });
+    const html = await renderPricing(env);
+    return new Response(req.method === "HEAD" ? null : html, {
+      headers: { "content-type": "text/html; charset=utf-8" },
+    });
+  }
+  const html = PAGES[clean];
   if (html === undefined) return null;
   if (req.method !== "GET" && req.method !== "HEAD")
     return new Response("Method Not Allowed", { status: 405, headers: { allow: "GET, HEAD" } });

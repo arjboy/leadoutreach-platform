@@ -24,3 +24,9 @@ ul { padding-left: 22px; }
 footer { padding-top: 12px; padding-bottom: 40px; color: var(--muted); font-size: 13px; }
 .pill { display: inline-block; background: var(--accent-soft); color: var(--accent); border-radius: 999px;
   padding: 2px 12px; font-size: 13px; font-weight: 600; }
+.plan-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px; margin-top: 16px; }
+.plan-card { border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; }
+.plan-card h2 { margin-top: 0; }
+.plan-term { color: var(--muted); font-size: 13px; margin: 0 0 8px; }
+.plan-price { font-size: 20px; font-weight: 700; margin: 4px 0 12px; }
+.notice { color: var(--muted); }

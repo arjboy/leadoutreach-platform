@@ -38,6 +38,7 @@ function planOut(p: any) {
     id: p.id,
     name: p.name,
     description: p.description ?? null,
+    price_display: p.price_display ?? null,
     term_seconds: p.term_seconds ?? null,
     entitlements: parseStored(p.entitlements_json),
     active: !!p.active,
@@ -80,9 +81,10 @@ async function plans(c: AC, seg: string[]) {
       if (!name) throw bad("name is required");
       const term = planTerm(b, undefined);
       const ent = wrapEnt(() => fullFrom(b.entitlements ?? {}));
+      const priceDisplay = optStr(b.price_display, 80, "price_display");
       const pid = newId("plan");
-      await c.env.DB.prepare("INSERT INTO plans (id, name, description, term_seconds, entitlements_json, active, created_at) VALUES (?1,?2,?3,?4,?5,1,?6)")
-        .bind(pid, name, optStr(b.description, 300, "description"), term, JSON.stringify(ent), c.now).run();
+      await c.env.DB.prepare("INSERT INTO plans (id, name, description, price_display, term_seconds, entitlements_json, active, created_at) VALUES (?1,?2,?3,?4,?5,?6,1,?7)")
+        .bind(pid, name, optStr(b.description, 300, "description"), priceDisplay, term, JSON.stringify(ent), c.now).run();
       await audit(c, "plan_create", pid, { name, term_seconds: term });
       return json({ id: pid }, 201);
     }
@@ -101,8 +103,9 @@ async function plans(c: AC, seg: string[]) {
       const term = "term_seconds" in b || "term_value" in b || "lifetime" in b ? planTerm(b, p.term_seconds) : p.term_seconds;
       const ent = b.entitlements !== undefined ? wrapEnt(() => fullFrom(b.entitlements)) : parseStored(p.entitlements_json);
       const active = "active" in b ? (b.active === false ? 0 : 1) : p.active;
-      await c.env.DB.prepare("UPDATE plans SET name=?2, description=?3, term_seconds=?4, entitlements_json=?5, active=?6 WHERE id=?1")
-        .bind(id, name, "description" in b ? optStr(b.description, 300, "description") : p.description, term, JSON.stringify(ent), active).run();
+      const priceDisplay = "price_display" in b ? optStr(b.price_display, 80, "price_display") : p.price_display;
+      await c.env.DB.prepare("UPDATE plans SET name=?2, description=?3, term_seconds=?4, entitlements_json=?5, active=?6, price_display=?7 WHERE id=?1")
+        .bind(id, name, "description" in b ? optStr(b.description, 300, "description") : p.description, term, JSON.stringify(ent), active, priceDisplay).run();
       await audit(c, "plan_update", id, { name, term_seconds: term, active });
       return json({ ok: true, note: "Existing keys keep their entitlements until you use Apply to keys." });
     }
@@ -117,8 +120,8 @@ async function plans(c: AC, seg: string[]) {
     const b = await body(c.req);
     const name = optStr(b.name, 80, "name") ?? `${p.name} (copy)`.slice(0, 80);
     const pid = newId("plan");
-    await c.env.DB.prepare("INSERT INTO plans (id, name, description, term_seconds, entitlements_json, active, created_at) VALUES (?1,?2,?3,?4,?5,1,?6)")
-      .bind(pid, name, p.description, p.term_seconds, p.entitlements_json, c.now).run();
+    await c.env.DB.prepare("INSERT INTO plans (id, name, description, price_display, term_seconds, entitlements_json, active, created_at) VALUES (?1,?2,?3,?4,?5,?6,1,?7)")
+      .bind(pid, name, p.description, p.price_display, p.term_seconds, p.entitlements_json, c.now).run();
     await audit(c, "plan_duplicate", pid, { from: id });
     return json({ id: pid }, 201);
   }

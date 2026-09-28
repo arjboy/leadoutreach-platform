@@ -74,7 +74,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
       const res = await env.ASSETS.fetch(new Request(new URL("/site.css", url.origin), { method: "GET" }));
       return secure(res);
     }
-    const site = handleSite(req, env, p);
+    const site = await handleSite(req, env, p);
     if (site) return secure(site);
     if (p === "/healthz") {
       return new Response(JSON.stringify({ ok: true, service: "leadgen-license" }), {

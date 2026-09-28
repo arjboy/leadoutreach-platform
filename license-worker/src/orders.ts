@@ -64,6 +64,7 @@ export interface PlanRow {
   id: string;
   name: string;
   description: string | null;
+  price_display: string | null;
   term_seconds: number | null;
   entitlements_json: string;
   active: number;
@@ -247,12 +248,12 @@ async function processPaid(env: Env, ev: OrderEvent, now: number, fetchImpl: typ
   for (const [sku, qty] of wanted) {
     const m = sku
       ? await env.DB.prepare(
-          `SELECT s.sku, s.quantity_per_unit, p.id, p.name, p.description, p.term_seconds, p.entitlements_json, p.active, p.created_at
+          `SELECT s.sku, s.quantity_per_unit, p.id, p.name, p.description, p.price_display, p.term_seconds, p.entitlements_json, p.active, p.created_at
            FROM skus s JOIN plans p ON p.id = s.plan_id WHERE s.sku = ?1`,
         ).bind(sku).first<any>()
       : null;
     if (!m) unmapped.push(sku || "(no sku)");
-    else mapped.push({ sku: m.sku, qty, qpu: m.quantity_per_unit, plan: { id: m.id, name: m.name, description: m.description, term_seconds: m.term_seconds, entitlements_json: m.entitlements_json, active: m.active, created_at: m.created_at } });
+    else mapped.push({ sku: m.sku, qty, qpu: m.quantity_per_unit, plan: { id: m.id, name: m.name, description: m.description, price_display: m.price_display, term_seconds: m.term_seconds, entitlements_json: m.entitlements_json, active: m.active, created_at: m.created_at } });
   }
   const total = mapped.reduce((n, m) => n + m.qty * m.qpu, 0);
   const tooMany = total > MAX_KEYS_PER_ORDER;

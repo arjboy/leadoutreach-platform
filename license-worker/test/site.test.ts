@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
-import { E, call } from "./helpers";
+import { beforeEach, describe, expect, it } from "vitest";
+import { E, admin, call, resetDb } from "./helpers";
 
 describe("public site pages", () => {
-  it.each(["/", "/privacy", "/terms"])("%s serves HTML with CSP and security headers", async (p) => {
+  it.each(["/", "/privacy", "/terms", "/pricing"])("%s serves HTML with CSP and security headers", async (p) => {
     const r = await call(p);
     expect(r.status).toBe(200);
     expect(r.headers.get("content-type")).toMatch(/^text\/html/);
@@ -55,5 +55,58 @@ describe("public site pages", () => {
 
   it("rejects non-GET on pages", async () => {
     expect((await call("/privacy", { method: "POST", body: "{}" })).status).toBe(405);
+    expect((await call("/pricing", { method: "POST", body: "{}" })).status).toBe(405);
+  });
+});
+
+describe("pricing page", () => {
+  beforeEach(resetDb);
+
+  it("renders active plans with correct term text and excludes archived plans", async () => {
+    const created = await admin("POST", "/plans", { name: "Weekly test plan", term_seconds: 7 * 86400, entitlements: {} });
+    expect(created.status).toBe(201);
+    const archived = await admin("POST", "/plans", { name: "Archived test plan", term_seconds: 30 * 86400, entitlements: {} });
+    expect(archived.status).toBe(201);
+    expect((await admin("DELETE", `/plans/${archived.body.id}`)).status).toBe(200);
+
+    const r = await call("/pricing");
+    expect(r.status).toBe(200);
+    expect(r.text).toContain("Weekly test plan");
+    expect(r.text).toContain("7 days");
+    expect(r.text).not.toContain("Archived test plan");
+
+    // seeded default plans, whose terms exercise every branch of the term-text helper
+    expect(r.text).toContain("Trial");
+    expect(r.text).toContain("3 days");
+    expect(r.text).toContain("Starter");
+    expect(r.text).toContain("1 month");
+    expect(r.text).toContain("Pro");
+    expect(r.text).toContain("1 year");
+    expect(r.text).toContain("Unlimited");
+    expect(r.text).toContain("Lifetime");
+  });
+
+  it("shows a set price_display, HTML-escaped", async () => {
+    const created = await admin("POST", "/plans", {
+      name: "XSS test plan",
+      term_seconds: 86400,
+      price_display: "<script>alert(1)</script>",
+      entitlements: {},
+    });
+    expect(created.status).toBe(201);
+
+    const r = await call("/pricing");
+    expect(r.text).toContain("XSS test plan");
+    expect(r.text).not.toContain("<script>alert(1)</script>");
+    expect(r.text).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+  });
+
+  it("shows Contact us with a mailto link when no price is set", async () => {
+    const created = await admin("POST", "/plans", { name: "No price test plan", term_seconds: 86400, entitlements: {} });
+    expect(created.status).toBe(201);
+
+    const r = await call("/pricing");
+    expect(r.text).toContain("Contact us");
+    expect(r.text).toContain(`mailto:${E.SUPPORT_EMAIL}`);
   });
 });

@@ -89,9 +89,10 @@ export function initExt({ api, guard, main, config, table, pageHead, loading, st
   // ------------------------------------------------------------------ plans
   function planForm(plan, done) {
     const isNew = !plan;
-    const p = plan || { name: "", description: "", term_seconds: 30 * 86400, entitlements: null };
+    const p = plan || { name: "", description: "", price_display: "", term_seconds: 30 * 86400, entitlements: null };
     const name = h("input", { class: "input", value: p.name, placeholder: "e.g. Pro", "aria-label": "Plan name" });
     const desc = h("input", { class: "input", value: p.description || "", placeholder: "Optional", "aria-label": "Description" });
+    const price = h("input", { class: "input", value: p.price_display || "", placeholder: 'e.g. ₹999 / $12 — leave blank to show "Contact us"', maxlength: "80", "aria-label": "Price (shown on the public pricing page)" });
     const life = h("input", { type: "checkbox", checked: p.term_seconds === null, "aria-label": "Lifetime" });
     const inDays = p.term_seconds !== null && p.term_seconds % 86400 === 0;
     const tv = h("input", { class: "input", type: "number", min: "1", step: "any", value: p.term_seconds === null ? "30" : String(inDays ? p.term_seconds / 86400 : Math.round(p.term_seconds / 3600)), "aria-label": "Term amount" });
@@ -101,6 +102,7 @@ export function initExt({ api, guard, main, config, table, pageHead, loading, st
     const ed = entEditor(p.entitlements);
     const body = h("div", null,
       h("div", { class: "form-grid" }, h("div", { class: "field" }, h("label", null, "Name"), name), h("div", { class: "field" }, h("label", null, "Description"), desc)),
+      h("div", { class: "field" }, h("label", null, "Price (shown on the public pricing page)"), price),
       h("div", { class: "field" }, h("span", { class: "lbl" }, "Term"),
         h("div", { class: "row", style: { flexWrap: "nowrap" } }, tv, tu, h("label", { class: "check", style: { whiteSpace: "nowrap" } }, life, "Lifetime")),
         h("span", { class: "hint" }, "The term starts when the customer first activates the key.")),
@@ -111,7 +113,7 @@ export function initExt({ api, guard, main, config, table, pageHead, loading, st
         let payload;
         try {
           if (!name.value.trim()) throw new Error("Give the plan a name.");
-          payload = { name: name.value.trim(), description: desc.value.trim() || null, entitlements: ed.get() };
+          payload = { name: name.value.trim(), description: desc.value.trim() || null, price_display: price.value.trim() || null, entitlements: ed.get() };
           if (life.checked) payload.lifetime = true;
           else { const s = Math.round(parseFloat(tv.value) * UNIT[tu.value]); if (!Number.isFinite(s) || s < 3600 || s > 3650 * 86400) throw new Error("Term must be between 1 hour and 10 years."); payload.term_seconds = s; }
         } catch (e) { toast(e.message, true); return; }
