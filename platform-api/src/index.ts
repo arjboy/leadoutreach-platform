@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import admin from "./routes/admin";
 import auth from "./routes/auth";
+import { leads, tasksRouter } from "./routes/leads";
 import type { Env } from "./types";
 import { json } from "./util";
 
@@ -21,6 +22,8 @@ app.use(
 
 app.route("/api/auth", auth);
 app.route("/api/admin", admin);
+app.route("/api/workspaces/:workspaceId/leads", leads);
+app.route("/api/workspaces/:workspaceId/tasks", tasksRouter);
 
 app.notFound((c) => json({ error: "Not found" }, 404));
 
