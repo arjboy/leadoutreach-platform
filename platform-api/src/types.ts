@@ -7,4 +7,7 @@ export interface Env {
   // Neither is configured in production yet, on purpose -- providerConfigured(env) in email.ts gates on both.
   RESEND_API_KEY?: string;
   FROM_EMAIL?: string;
+  // One-time bootstrap secret for promoting the very first admin (see src/rbac.ts). Empty string in
+  // committed config on purpose -- set the real value only via `wrangler secret put` / .dev.vars, never here.
+  BOOTSTRAP_ADMIN_TOKEN?: string;
 }

@@ -19,6 +19,7 @@
     "COOKIE_DOMAIN": "",
     "WEB_ORIGIN": "https://leadoutreach-platform.pages.dev",
     "RESEND_API_KEY": "",
-    "FROM_EMAIL": ""
+    "FROM_EMAIL": "",
+    "BOOTSTRAP_ADMIN_TOKEN": ""
   }
 }
