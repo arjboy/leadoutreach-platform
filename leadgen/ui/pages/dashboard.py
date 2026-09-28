@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QStackedWidget, 
 
 from .. import fmt, icons, theme
 from ..widgets.base import ElidedLabel, LayoutButton
+from ..widgets.plan_widgets import TodayCard, lock_widget
 from ..widgets.project import ALL_PROJECTS
 from ..widgets import (
     AreaChart, BarList, Card, EmptyState, FunnelChart, Segmented, Skeleton, StatCard, button, label,
@@ -182,6 +183,7 @@ class DashboardPage(Page):
         self.header_actions.addWidget(imp)
         self.header_actions.addWidget(find)
         self.header_buttons = (imp, find)
+        lock_widget(ctx, imp, "import")
 
         self.views = QStackedWidget()
         self.body.addWidget(self.views, 1)
@@ -249,6 +251,8 @@ class DashboardPage(Page):
         for i, c in enumerate((self.card_total, self.card_new, self.card_high, self.card_replied)):
             g.addWidget(c, 0, i)
         lay.addLayout(g)
+        self.today = TodayCard(self.ctx)                      # what the plan allows per day, and how much is used
+        lay.addWidget(self.today)
 
         row = QHBoxLayout()
         row.setSpacing(16)
@@ -295,6 +299,8 @@ class DashboardPage(Page):
             b = _ActionRow(ic, t, s)
             b.clicked.connect(fn)
             qa.add(b)
+            if ic in ("upload", "download"):
+                lock_widget(self.ctx, b, "import" if ic == "upload" else "export", icon=False)
         qa.body().addStretch(1)
         row2.addWidget(qa, 1)
         lay.addLayout(row2)

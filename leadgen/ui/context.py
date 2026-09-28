@@ -7,6 +7,7 @@ from typing import Any, Callable
 from PySide6.QtCore import QObject, Signal
 
 from ..workers import FnWorker, Worker
+from .plan import PlanState
 
 
 class AppContext(QObject):
@@ -23,6 +24,7 @@ class AppContext(QObject):
         self.toasts = None
         self._workers: set[Worker] = set()
         self._known_active: int | None = self.active_project_id
+        self.plan = PlanState(self)              # plan limits / locked features / usage meters (ui/plan.py)
 
     # ---- navigation / feedback ----
     def navigate(self, key: str, **payload: Any) -> None:

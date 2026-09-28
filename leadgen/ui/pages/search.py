@@ -16,6 +16,7 @@ from ... import workers
 from ...db.repo import SCORES
 from .. import fmt, icons, project_actions as pa, theme
 from ..widgets import Badge, Card, EmptyState, ProgressRing, TagInput, button, divider, label
+from ..widgets.plan_widgets import UsageChip
 from ..widgets.project import ProjectSelector
 from .base import Page
 
@@ -68,6 +69,8 @@ class SearchPage(Page):
                          "as they are found.", scroll=True)
         self.worker: workers.ScrapeWorker | None = None
         self.stats = {"found": 0, "new": 0, "duplicates": 0, "skipped": 0}
+        self.usage = UsageChip(ctx, ("leads_per_day", "searches_per_day", "leads_per_month"))   # plan meters
+        self.header_actions.addWidget(self.usage)
         self._engine_ok, self._engine_err = workers.scraper_available()
 
         grid = QHBoxLayout()
@@ -385,6 +388,10 @@ class SearchPage(Page):
         niches, cities = self.niches.tags(), self.cities.tags()
         if not niches or not cities or self.worker is not None:
             return False
+        blocked = self._plan_block()
+        if blocked:                                   # the plan's searches / new-leads allowance is used up
+            self._show_limit(blocked)
+            return False
         if not self._engine_ok and scraper_factory is None:
             self.ctx.toast("The search engine isn't installed in this build.", "warning")
             return False
@@ -426,6 +433,21 @@ class SearchPage(Page):
         self._append_log(f"Started {self._n_queries} search{'es' if self._n_queries != 1 else ''}")
         w.start()
         return True
+
+    def _plan_block(self) -> str | None:
+        """Name of the exhausted plan limit that stops a new search from starting, else None."""
+        try:
+            m = self.ctx.plan.meter()
+            ent = self.ctx.plan.ent()
+            return m.reached("searches", ent) or m.reached("leads_added", ent)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _show_limit(self, name: str) -> None:
+        msg = self.ctx.plan.meter().message(name, self.ctx.plan.ent())
+        self.phase.setText(msg)
+        self.ctx.toast(msg, "warning", timeout=9000)
+        self.usage.refresh()
 
     def toggle_pause(self) -> None:
         if self.worker is None:
@@ -518,6 +540,14 @@ class SearchPage(Page):
             self._set_state("error")
             self.phase.setText(str(res["error"]))
             self.ctx.toast(str(res["error"]), "danger", timeout=9000)
+        elif res.get("limit_reached"):
+            self._set_state("done")
+            self.ring.set_value(1.0, "Limit reached")
+            msg = str(res.get("limit_message") or "")
+            self.phase.setText(msg)
+            self.ctx.toast(msg, "warning", timeout=10000)
+            self.usage.refresh()
+            self.ctx.projects_changed()
         elif res.get("cancelled"):
             self._set_state("cancelled")
             self.phase.setText(f"Cancelled. {self.stats['new']:,} new leads were saved before stopping.")

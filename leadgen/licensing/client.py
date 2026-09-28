@@ -6,6 +6,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 
+from leadgen import entitlements as ents_mod
 from leadgen.entitlements import Entitlements
 
 from . import pubkey, usage, updates
@@ -161,6 +162,7 @@ class LicenseClient:
         self.store.save_token(tok, now)
         updates.store_response_extras(self.store, data, now)
         self._ent_cache = None
+        ents_mod.notify_changed()          # limits / features may have changed: running UI re-reads them at once
         return t
 
     # ---- public API ----
@@ -202,6 +204,7 @@ class LicenseClient:
             if e.code in DENY_CODES:
                 self.store.mark_denied(e.code)
             self._ent_cache = None
+            ents_mod.notify_changed()
             raise
         self._accept(data, fp, now)
         usage.after_heartbeat(self.store, now)
@@ -223,6 +226,7 @@ class LicenseClient:
         when already signed out."""
         self._ent_cache = None
         self.store.clear_all()
+        ents_mod.notify_changed()
 
     def deregister(self) -> int | None:
         """Release this computer's binding on the server (uses one transfer), then sign out locally.

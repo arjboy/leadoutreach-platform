@@ -20,6 +20,7 @@ from ..widgets import (
     ConfirmDialog, EmptyState, PromptDialog, Skeleton, apply_shadow, button, label,
 )
 from ..widgets.base import popup_menu
+from ..widgets.plan_widgets import lock_widget, require
 from ..widgets.command_palette import Command
 from ..widgets.topbar import SearchField
 from .base import Page
@@ -115,6 +116,8 @@ class BulkBar(QFrame):
             b.clicked.connect(fn)
             lay.addWidget(b)
             self._labelled.append((b, text))
+            if text == "Export":
+                lock_widget(page.ctx, b, "export")
         d = button("Delete", "trash", "ghost", "sm", icon_role="danger")
         d.setStyleSheet(f"color: {theme.hex_('danger')};")
         theme.on_change(lambda *_: d.setStyleSheet(f"color: {theme.hex_('danger')};"), d)
@@ -172,12 +175,14 @@ class LeadsPage(Page):
 
         imp = button("Import", "upload")
         imp.clicked.connect(self.import_dialog)
-        exp = button("Export", "download", tooltip="Export the leads in this view (Ctrl+E)")
+        exp = self.export_btn = button("Export", "download", tooltip="Export the leads in this view (Ctrl+E)")
         exp.clicked.connect(self.export_dialog)
         find = button("Find leads", "search", "primary")
         find.clicked.connect(lambda: ctx.navigate("search"))
         for b in (imp, exp, find):
             self.header_actions.addWidget(b)
+        lock_widget(ctx, imp, "import")                  # plan feature gates: dimmed + lock icon + tooltip
+        lock_widget(ctx, exp, "export")
 
         # saved views row
         self.views_bar = QWidget()
@@ -668,6 +673,8 @@ class LeadsPage(Page):
 
     # ---- import / export ----------------------------------------------------------------------
     def import_dialog(self) -> None:
+        if not require(self.ctx, "import"):
+            return
         path, _ = QFileDialog.getOpenFileName(self, "Import leads", str(Path.home()),
                                               "Spreadsheets (*.csv *.xlsx);;CSV (*.csv);;Excel (*.xlsx)")
         if not path:
@@ -680,6 +687,8 @@ class LeadsPage(Page):
             self.import_file(path, project_id=int(pid))
 
     def import_file(self, path: str, project_id: int | None = None) -> None:
+        if not require(self.ctx, "import"):
+            return
         pid = project_id if project_id is not None else self.ctx.active_project_id
         target = self.ctx.repo.get_project(pid) if pid is not None else None
         self.ctx.toast(f"Importing {Path(path).name}…", "info", timeout=2000)
@@ -709,12 +718,16 @@ class LeadsPage(Page):
         return str(paths.exports_dir() / f"leads{'-' + slug if slug else ''}{suffix}-{stamp}.csv")
 
     def export_dialog(self) -> None:
+        if not require(self.ctx, "export"):
+            return
         path, _ = QFileDialog.getSaveFileName(self, "Export leads", self._default_export_path(),
                                               "CSV (*.csv);;Excel (*.xlsx)")
         if path:
             self.export_to(path, self.current_filters(), None)
 
     def export_selection(self) -> None:
+        if not require(self.ctx, "export"):
+            return
         ids = self._selected()
         if not ids:
             return self.export_dialog()
@@ -724,6 +737,8 @@ class LeadsPage(Page):
             self.export_to(path, None, ids)
 
     def export_to(self, path: str, filters: dict[str, Any] | None, ids: list[int] | None) -> None:
+        if not require(self.ctx, "export"):
+            return
         def done(n: int) -> None:
             folder = str(Path(path).parent)
             self.ctx.toast(f"Exported {n:,} leads to {Path(path).name}", "success",
