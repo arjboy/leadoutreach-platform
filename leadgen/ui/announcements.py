@@ -40,6 +40,19 @@ def open_url(u) -> bool:
     return bool(safe) and bool(_qt_open(safe))
 
 
+def countdown_text(seconds: float) -> str:
+    """'3d 4h' / '2h 5m' / '4m': the slim banner's countdown to a required update (docs/ENTITLEMENTS.md section 4)."""
+    s = max(0, int(seconds))
+    d, rem = divmod(s, 86400)
+    h, rem = divmod(rem, 3600)
+    m = rem // 60
+    if d:
+        return f"{d}d {h}h"
+    if h:
+        return f"{h}h {m}m"
+    return f"{max(1, m)}m"
+
+
 def ago(ts: float | None, now: float | None = None) -> str:
     if not ts:
         return ""
@@ -135,16 +148,19 @@ class AnnouncementCenter(QObject):
         return self._update
 
     def update_banner_info(self):
-        """The update to advertise in the slim banner (newer, not mandatory, not dismissed), else None."""
+        """The update to advertise in the slim banner (newer, not yet blocked), else None. An optional update can be
+        dismissed per version; a countdown toward a required update (`state == 'countdown'`) cannot be dismissed -
+        it keeps showing until it either updates or the lockout takes over."""
         u = self._update
         if u is None or not u.is_update_available or u.is_mandatory:
             return None
-        if (self.ctx.setting(UPDATE_DISMISSED_KEY, "") or "") == str(u.version):
+        if getattr(u, "state", "available") != "countdown" \
+                and (self.ctx.setting(UPDATE_DISMISSED_KEY, "") or "") == str(u.version):
             return None
         return u
 
     def dismiss_update(self) -> None:
-        if self._update is not None:
+        if self._update is not None and getattr(self._update, "state", "available") != "countdown":
             self.ctx.set_setting(UPDATE_DISMISSED_KEY, str(self._update.version))
             self.updateChanged.emit()
 

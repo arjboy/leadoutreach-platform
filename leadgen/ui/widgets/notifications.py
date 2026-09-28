@@ -265,7 +265,9 @@ class NotificationBell(QPushButton):
 
 
 class UpdateBanner(QFrame):
-    """'LeadOutreach X.Y is available - What's new / Download', dismissible per version."""
+    """'LeadOutreach X.Y is available - What's new / Download', dismissible per version. While a required update is
+    counting down to `enforce_after` it instead reads 'LeadOutreach X.Y is required from <date> - update now', has no
+    dismiss button, and its own countdown text refreshes every 30 s without waiting for a server push."""
 
     def __init__(self, center, app_name: str) -> None:
         super().__init__()
@@ -273,6 +275,9 @@ class UpdateBanner(QFrame):
         self.setProperty("notice", "info")
         self.setFixedHeight(40)
         self._info = None
+        self._tick = QTimer(self)
+        self._tick.setInterval(30_000)
+        self._tick.timeout.connect(self._retext)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(24, 0, 12, 0)
         outer.setSpacing(0)
@@ -298,9 +303,14 @@ class UpdateBanner(QFrame):
         outer.addLayout(row)
         self.notes_box = None
         center.updateChanged.connect(self.sync)
-        theme.on_change(lambda *_: self.icon.setPixmap(icons.pixmap("info", "info", 16)), self)
-        self.icon.setPixmap(icons.pixmap("info", "info", 16))
+        theme.on_change(lambda *_: self._paint_icon(), self)
+        self._paint_icon()
         self.sync()
+
+    def _paint_icon(self) -> None:
+        counting_down = getattr(self._info, "state", "available") == "countdown"
+        self.icon.setPixmap(icons.pixmap("clock" if counting_down else "info",
+                                         "warning" if counting_down else "info", 16))
 
     def _show_notes(self) -> None:
         from .dialogs import StyledDialog
@@ -316,12 +326,39 @@ class UpdateBanner(QFrame):
         info = self.center.update_banner_info()
         self._info = info
         if info is None:
+            self._tick.stop()
             self.hide()
             return
-        self.text.setText(f"{self.app_name} {info.version} is available")
+        counting_down = getattr(info, "state", "available") == "countdown"
+        self.setProperty("notice", "warning" if counting_down else "info")
+        self._paint_icon()
+        self._retext()
         self.notes_btn.setVisible(bool((info.notes or "").strip()))
         self.download_btn.setVisible(bool(ann_mod.web_url(info.download_url)))
+        self.close_btn.setVisible(not counting_down)
+        if counting_down and not self._tick.isActive():
+            self._tick.start()
+        elif not counting_down:
+            self._tick.stop()
+        self.style().unpolish(self)
+        self.style().polish(self)
         self.show()
+
+    def _retext(self) -> None:
+        info = self._info
+        if info is None:
+            return
+        if getattr(info, "state", "available") == "countdown" and info.seconds_left is not None:
+            when = ""
+            if getattr(info, "enforce_after", None):
+                import time as _t
+                when = " from " + _t.strftime("%d %b", _t.localtime(info.enforce_after))
+            self.text.setText(f"{self.app_name} {info.version} is required{when} — update now "
+                              f"({ann_mod.countdown_text(info.seconds_left)} left)")
+        else:
+            self.text.setText(f"{self.app_name} {info.version} is available")
+            if self._tick.isActive():
+                self._tick.stop()
 
 
 def _close_row(dlg) -> QHBoxLayout:

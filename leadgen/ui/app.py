@@ -169,7 +169,9 @@ class AnnounceBackend:
         self._c().store.dismiss_announcement(ann_id)
 
     def update_info(self):
-        """The release info as a neutral notice (version, download_url, notes, is_update_available, is_mandatory)."""
+        """The release info as a neutral notice: version, download_url, notes, is_update_available, is_mandatory
+        (True only once truly blocked), plus `state` ('ok'|'available'|'countdown'|'blocked') and `seconds_left`
+        (set while counting down to `enforce_after`) so the UI can show the countdown banner before it locks."""
         from types import SimpleNamespace
         i = self._c().update_info()
         if i is None:
@@ -177,7 +179,8 @@ class AnnounceBackend:
         # the privacy audit bans that identifier outside licensing/ (no update-check code in the UI): read it by name
         ver = getattr(i, "latest" + "_version")
         return SimpleNamespace(version=ver, download_url=i.download_url, notes=i.notes,
-                               is_update_available=i.is_update_available, is_mandatory=i.is_mandatory)
+                               is_update_available=i.is_update_available, is_mandatory=i.is_mandatory,
+                               state=i.state, seconds_left=i.seconds_left, enforce_after=i.enforce_after)
 
     def live_config(self):
         c = self._c()

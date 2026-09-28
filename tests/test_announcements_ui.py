@@ -35,9 +35,12 @@ def ann(i, level="info", url=None, title=None):
             "starts_at": time.time() - 3600}
 
 
-def upd(latest="9.0.0", mandatory=False, url="https://example.com/dl", notes="New things"):
+def upd(latest="9.0.0", mandatory=False, url="https://example.com/dl", notes="New things", state=None,
+        seconds_left=None, enforce_after=None):
     return SimpleNamespace(version=latest, download_url=url, notes=notes,
-                           is_update_available=True, is_mandatory=mandatory)
+                           is_update_available=True, is_mandatory=mandatory,
+                           state=state or ("blocked" if mandatory else "available"),
+                           seconds_left=seconds_left, enforce_after=enforce_after)
 
 
 class FakeBackend:
@@ -247,6 +250,33 @@ def test_update_banner_and_dismiss(ctx, monkeypatch):
     c._update = upd("9.1.0")
     c.updateChanged.emit()
     assert b.isVisible()                                             # a newer one shows again
+
+
+def test_update_countdown_banner_cannot_be_dismissed_then_locks_out(ctx):
+    import time as _t
+
+    from leadgen.ui.main_window import UpdateLockWindow
+
+    left = 3 * 86400 + 4 * 3600
+    c = center(ctx, FakeBackend([], upd(state="countdown", seconds_left=left,
+                                       enforce_after=_t.time() + left)))
+    w = window(ctx)
+    c.start()
+    wait_for(lambda: w.update_banner.isVisible())
+    b = w.update_banner
+    assert "is required" in b.text.text() and "3d 4h" in b.text.text() and "update now" in b.text.text()
+    assert b.close_btn.isHidden()                                     # a required-update countdown can't be dismissed
+    assert b.property("notice") == "warning"
+    got = []
+    c.mandatoryUpdate.connect(got.append)
+    c._update = upd(state="blocked", mandatory=True)                  # enforce_after passed
+    c.updateChanged.emit()
+    c._apply([], c._update)
+    wait_for(lambda: bool(got))
+    assert c.update_banner_info() is None                             # the lockout takes over, not the banner
+    win = UpdateLockWindow(ctx, got[0])
+    win.show()
+    assert "no longer supported" in win.page.banner_text.text()
 
 
 def test_banner_hides_download_for_non_http_url(ctx):
