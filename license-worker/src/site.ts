@@ -25,7 +25,7 @@ function page(title: string, body: string): string {
 </head>
 <body>
 <header><a class="brand" href="/">LeadOutreach</a>
-<nav><a href="/pricing">Pricing</a><a href="/privacy">Privacy Policy</a><a href="/terms">Terms of Service</a></nav></header>
+<nav><a href="/download">Download</a><a href="/pricing">Pricing</a><a href="/privacy">Privacy Policy</a><a href="/terms">Terms of Service</a></nav></header>
 <main>
 ${body}
 </main>
@@ -49,7 +49,36 @@ inbox. Details are in the <a href="/privacy">Privacy Policy</a>.</p>
 <h2>Your data stays with you</h2>
 <p>Leads, messages and settings are stored on your computer. Email sign-in tokens are kept in Windows Credential
 Manager. There is no LeadOutreach user account and no advertising.</p>
+<p><a href="/download">Download LeadOutreach</a> &middot; <a href="/pricing">See pricing</a></p>
 <p class="muted">Published by Arth. <a href="/pricing">Pricing</a> &middot; <a href="/privacy">Privacy Policy</a> &middot; <a href="/terms">Terms of Service</a></p>
+</section>`,
+);
+
+const RELEASE_VERSION = "0.1.0";
+const RELEASE_BASE = "https://pub-6c727706ad0141048d113d7a462c4715.r2.dev";
+
+const DOWNLOAD = page(
+  "Download",
+  `<section>
+<span class="pill">Windows 10 / 11, 64-bit</span>
+<h1>Download LeadOutreach</h1>
+<p>Version ${esc(RELEASE_VERSION)}. Unsigned build: Windows SmartScreen may show a warning the first time you run it
+&mdash; choose "More info" then "Run anyway". A license key is required to activate a release build; see
+<a href="/pricing">Pricing</a>.</p>
+<div class="plan-grid">
+<div class="plan-card">
+<h2>Installer</h2>
+<p class="muted">Adds a Start Menu shortcut and an uninstaller. Recommended for most people.</p>
+<p><a href="${RELEASE_BASE}/LeadOutreach-Setup-${esc(RELEASE_VERSION)}.exe">LeadOutreach-Setup-${esc(RELEASE_VERSION)}.exe</a> (90 MB)</p>
+</div>
+<div class="plan-card">
+<h2>Portable</h2>
+<p class="muted">No install. Unzip anywhere &mdash; a USB stick, a shared folder &mdash; and run LeadOutreach.exe.</p>
+<p><a href="${RELEASE_BASE}/LeadOutreach-portable-${esc(RELEASE_VERSION)}.zip">LeadOutreach-portable-${esc(RELEASE_VERSION)}.zip</a> (127 MB)</p>
+</div>
+</div>
+<p class="muted">Every new install starts with an empty database &mdash; nothing is shared between installs. See what the
+app sends over the network in the <a href="/privacy">Privacy Policy</a>.</p>
 </section>`,
 );
 
@@ -149,7 +178,7 @@ the software.</p>
 </article>`,
 );
 
-const PAGES: Record<string, string> = { "/": HOME, "/privacy": PRIVACY, "/terms": TERMS };
+const PAGES: Record<string, string> = { "/": HOME, "/download": DOWNLOAD, "/privacy": PRIVACY, "/terms": TERMS };
 
 // ------------------------------------------------------------------ pricing
 
