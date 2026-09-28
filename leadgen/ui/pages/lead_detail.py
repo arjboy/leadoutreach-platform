@@ -9,7 +9,10 @@ from PySide6.QtWidgets import (
     QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget,
 )
 
+from ... import entitlements as ents
+from ...ai_keystore import AIKeystore
 from ...db.repo import PIPELINES, STATUSES
+from ...services import ai_routing, lead_insight, usage_meter
 from ...services.phone import display_phone, wa_link
 from .. import fmt, icons, theme
 from ..widgets import Badge, TagInput, button, divider, label
@@ -114,6 +117,14 @@ class LeadDetail(QWidget):
             chips.addWidget(Badge("No website", role="warning", dot=False))
         chips.addStretch(1)
         lay.addLayout(chips)
+
+        # AI insight: read-only, BYOK-gated, never auto-triggered (no network call just from opening a lead) and
+        # never touches outreach_queue / contact_history / any send path.
+        self._ai_box = QVBoxLayout()
+        self._ai_box.setSpacing(6)
+        lay.addLayout(self._ai_box)
+        if ents.current().allows("ai_byok"):
+            self._render_ai_idle()
 
         # pipeline + status
         grid = QGridLayout()
@@ -268,3 +279,59 @@ class LeadDetail(QWidget):
     def _save_notes(self) -> None:
         self._save({"notes": self.notes.toPlainText()})
         self.notes_state.setText("Saved")
+
+    # ---- AI insight (read-only; see services/lead_insight.py) ----
+    def _clear_ai_box(self) -> None:
+        while self._ai_box.count():
+            it = self._ai_box.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+
+    def _ai_provider_ready(self) -> bool:
+        """True when a provider is routed for 'lead_insight' AND still exists in the keystore. Local only --
+        no network call."""
+        provider_id = ai_routing.provider_id_for_task(self.ctx.repo, lead_insight.TASK_KEY)
+        if not provider_id:
+            return False
+        try:
+            return AIKeystore().get(provider_id) is not None
+        except Exception:  # noqa: BLE001 - a keystore hiccup must not break the lead detail panel
+            return False
+
+    def _render_ai_idle(self) -> None:
+        self._clear_ai_box()
+        if not self._ai_provider_ready():
+            self._ai_box.addWidget(label("Set up an AI provider in Settings to see insights here.", "faint",
+                                         wrap=True))
+            return
+        btn = button("Get AI insight", "sparkles", size="sm")
+        btn.clicked.connect(self._request_ai_insight)
+        self._ai_box.addWidget(btn, 0, Qt.AlignmentFlag.AlignLeft)
+
+    def _request_ai_insight(self) -> None:
+        self._clear_ai_box()
+        self._ai_box.addWidget(label("Getting AI insight…", "faint"))
+        self.ctx.run(lead_insight.generate_insight, self.ctx.repo, self.lead, on_result=self._ai_insight_done)
+
+    def _ai_insight_done(self, result: "lead_insight.InsightResult") -> None:
+        self._clear_ai_box()
+        if result.ok:
+            self._ai_box.addWidget(label(result.text, "small", wrap=True))
+            regen = button("Regenerate", "sparkles", "ghost", size="sm")
+            regen.clicked.connect(self._request_ai_insight)
+            self._ai_box.addWidget(regen, 0, Qt.AlignmentFlag.AlignLeft)
+            return
+        if result.blocked_reason == "limit_reached":
+            meter = usage_meter.meter_for(self.ctx.repo)
+            name = meter.reached("ai_generations") or "ai_generations_per_day"
+            msg = usage_meter.limit_message(name, ents.current().limit(name) or 0)
+        elif result.blocked_reason == "not_entitled":
+            msg = ents.not_included_message("ai_byok")
+        elif result.blocked_reason == "no_provider":
+            msg = "No AI provider is set up for this. Add one in Settings."
+        else:
+            msg = result.error or "Could not get an AI insight."
+        self._ai_box.addWidget(label(msg, "faint", wrap=True))
+        retry = button("Try again", "sparkles", "ghost", size="sm")
+        retry.clicked.connect(self._request_ai_insight)
+        self._ai_box.addWidget(retry, 0, Qt.AlignmentFlag.AlignLeft)

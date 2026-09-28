@@ -13,7 +13,8 @@ Honest limit: someone who deletes rows AND the key file (or the whole database) 
 see these counters. The counters make casual circumvention (clock changes, editing a row) fail, nothing more.
 
 Metrics: ``leads_added`` (NEW leads saved by searches: duplicates do not count; imports are not counted),
-``searches`` (searches started), ``messages_sent`` (successful WhatsApp + email sends).
+``searches`` (searches started), ``messages_sent`` (successful WhatsApp + email sends), ``ai_generations``
+(successful BYOK AI calls -- a failed call is never counted, see services/lead_insight.py).
 """
 from __future__ import annotations
 
@@ -27,12 +28,13 @@ from typing import Any, Callable
 from .. import entitlements as ents
 from ..keystore import install_key
 
-METRICS = ("leads_added", "searches", "messages_sent")
+METRICS = ("leads_added", "searches", "messages_sent", "ai_generations")
 # metric -> [(entitlement limit name, scope)]
 LIMITS = {
     "leads_added": (("leads_per_day", "day"), ("leads_per_month", "month")),
     "searches": (("searches_per_day", "day"),),
     "messages_sent": (("messages_per_day", "day"),),
+    "ai_generations": (("ai_generations_per_day", "day"),),
 }
 TAMPERED = 10 ** 9                 # what a damaged row reads as: far above any limit
 SEEN_STEP = 60.0                   # the last-seen row is rewritten at most once a minute
@@ -51,14 +53,16 @@ def reset_text(scope: str) -> str:
 def limit_message(limit_name: str, limit: int) -> str:
     """Plain-language 'you used it all' text for a limit name (docs/ENTITLEMENTS.md)."""
     what = {"leads_per_day": ("new leads", "day"), "leads_per_month": ("new leads", "month"),
-            "searches_per_day": ("searches", "day"), "messages_per_day": ("messages", "day")}.get(limit_name)
+            "searches_per_day": ("searches", "day"), "messages_per_day": ("messages", "day"),
+            "ai_generations_per_day": ("AI insights", "day")}.get(limit_name)
     if what is None:
         return "Your plan's limit has been reached."
     noun, per = what
     if limit == 0:
         return f"Your plan doesn't include {noun}."
     if limit == 1:
-        noun = {"new leads": "new lead", "searches": "search", "messages": "message"}[noun]
+        noun = {"new leads": "new lead", "searches": "search", "messages": "message",
+                "AI insights": "AI insight"}[noun]
     return f"Your plan allows {limit} {noun} per {per} — you've used all of {'it' if limit == 1 else 'them'}. " + \
         reset_text("day" if per == "day" else "month")
 
