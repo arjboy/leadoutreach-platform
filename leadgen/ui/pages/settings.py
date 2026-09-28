@@ -465,11 +465,17 @@ def _license_factory(ctx):
     return LicenseSection(ctx)
 
 
+def _ai_providers_factory(ctx):
+    from .settings_ai_providers import AIProvidersSection
+    return AIProvidersSection(ctx)
+
+
 def _register_core() -> None:
     reg = registry.register_settings_section
     reg("general", "General", "sliders", GeneralSection, 10)
     reg("scoring", "Scoring", "flame", ScoringSection, 20)
     reg("compliance", "Compliance", "shield", ComplianceSection, 30)
+    reg("ai_providers", "AI Providers", "sparkles", _ai_providers_factory, 52)
     reg("license", "License", "lock", _license_factory, 55)
     reg("data", "Data", "database", DataSection, 60)
     if os.environ.get("LEADGEN_DEV") == "1":
