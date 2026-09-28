@@ -81,7 +81,7 @@ class LicenseSection(Section):
         grid.setColumnStretch(1, 1)
         self.values: dict[str, object] = {}
         for i, (key, title) in enumerate((("activated", "Activated"), ("expires", "Expires"),
-                                          ("checked", "Last license check"), ("transfers", "Transfers left"))):
+                                          ("transfers", "Transfers left"))):
             grid.addWidget(label(title, "caption"), i, 0)
             v = label("", None, wrap=True)
             grid.addWidget(v, i, 1)
@@ -188,7 +188,6 @@ class LicenseSection(Section):
         self.status_label.setText("Status: " + (i.status_text or ("Active" if i.valid else "Not active")))
         self.values["activated"].setText(fmt_date(i.activated_at) or "Not available")
         self.values["expires"].setText("Lifetime" if i.lifetime else (fmt_date(i.expires_at) or "Not available"))
-        self.values["checked"].setText(fmt_date(i.last_check, True) or "Not checked yet")
         self.values["transfers"].setText("Not known yet" if i.transfers_left is None else str(i.transfers_left))
         self._render_entitlements()
         self._sync()
