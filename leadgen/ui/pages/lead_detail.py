@@ -285,6 +285,7 @@ class LeadDetail(QWidget):
         while self._ai_box.count():
             it = self._ai_box.takeAt(0)
             if it.widget():
+                it.widget().hide()          # takeAt() alone leaves it painted until deleteLater() actually fires
                 it.widget().deleteLater()
 
     def _ai_provider_ready(self) -> bool:

@@ -272,6 +272,7 @@ class AIProvidersSection(Section):
         while self.rows_box.count():
             it = self.rows_box.takeAt(0)
             if it.widget():
+                it.widget().hide()          # takeAt() alone leaves it painted until deleteLater() actually fires
                 it.widget().deleteLater()
         configs = self.keystore.list()
         self.empty_label.setVisible(not configs)
