@@ -116,6 +116,7 @@ class LicenseClient:
         self._last_ann_refresh: float | None = None
         self.last_announcement_error: str | None = None
         self._ent_cache: tuple[float, Entitlements] | None = None
+        self._deny_listeners: list = []
 
     # ---- plumbing ----
     @property
@@ -203,6 +204,7 @@ class LicenseClient:
                 return self.status()          # past the end date but inside the plan's grace days: keep working
             if e.code in DENY_CODES:
                 self.store.mark_denied(e.code)
+                self._notify_denied(e.code, str(e))
             self._ent_cache = None
             ents_mod.notify_changed()
             raise
@@ -269,6 +271,29 @@ class LicenseClient:
             return self.refresh(), None
         except LicenseError as e:
             return self.status(), e.code
+
+    # ---- immediate-denial notifications -------------------------------------------------------------------
+    # Fired synchronously from *whatever thread* learns of a hard denial (revoked / expired / machine_mismatch /
+    # key_already_used / bad_token) — the periodic BackgroundRefresher's own tick, an on-demand announcements
+    # refresh triggered by the live-announcements socket, or any other caller of refresh()/refresh_safe(). A
+    # listener must not block and must marshal to its own thread (e.g. a Qt queued signal) before touching UI.
+    # Plain network trouble (network/server_error/rate_limited) never fires this.
+    def add_deny_listener(self, cb) -> None:
+        if cb not in self._deny_listeners:
+            self._deny_listeners.append(cb)
+
+    def remove_deny_listener(self, cb) -> None:
+        try:
+            self._deny_listeners.remove(cb)
+        except ValueError:
+            pass
+
+    def _notify_denied(self, code: str, message: str) -> None:
+        for cb in list(self._deny_listeners):
+            try:
+                cb(code, message)
+            except Exception:  # noqa: BLE001 - a broken listener must not break the license check
+                pass
 
     def status(self) -> LicenseStatus:
         def bad(code: str, **kw) -> LicenseStatus:

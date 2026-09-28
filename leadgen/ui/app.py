@@ -282,6 +282,7 @@ def start_license_background(app, on_denied=None) -> None:
     try:
         from PySide6.QtCore import QObject, Signal
         from ..licensing import client as license_client, refresher, usage
+        from ..licensing.client import LicenseStatus
     except Exception:  # noqa: BLE001 - the startup gate already refused a build without licensing
         return
     c = license_client.get_client()
@@ -311,8 +312,47 @@ def start_license_background(app, on_denied=None) -> None:
     bridge.status.connect(handle)
     worker = refresher.BackgroundRefresher(c, on_status)
     worker.start()
+
+    def on_denied_now(code: str, message: str) -> None:
+        """Fired the INSTANT any license call (periodic refresh, or one triggered by the live-announcements socket
+        on an auth denial/close) learns of a hard denial - not just at the next scheduled ~6h check. May run on any
+        thread; `bridge.status` queues it to the UI thread like the refresher's own ticks."""
+        bridge.status.emit(LicenseStatus(valid=False, reason=code, message=message), code)
+
+    c.add_deny_listener(on_denied_now)
     app.aboutToQuit.connect(worker.stop)
+    app.aboutToQuit.connect(lambda: c.remove_deny_listener(on_denied_now))
     app._leadgen_license = (bridge, worker)   # keep alive
+
+
+def stop_background_work(ctx) -> None:
+    """License lost while the app is open: stop every background service AT ONCE (WhatsApp engine process, outreach
+    runner, scheduler tick, any in-flight scraper/search) so nothing keeps running behind the lock screen. No
+    restart needed; everything recreates itself lazily once the app is licensed again (``resume_background_work``)."""
+    rt = getattr(ctx, "runtime", None)
+    if rt is not None:
+        try:
+            rt.stop_for_relock()
+        except Exception:  # noqa: BLE001 - the lock screen must show even if a service failed to stop cleanly
+            import logging
+            logging.getLogger(__name__).exception("stop_for_relock failed")
+    win = getattr(ctx, "window", None)
+    search = getattr(win, "pages", {}).get("search") if win is not None else None
+    if search is not None and getattr(search, "worker", None) is not None:
+        try:
+            search.cancel()                 # in-flight Google Maps search: stop after the current page
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def resume_background_work(ctx) -> None:
+    """Licensed again after ``stop_background_work``: restart the background tick."""
+    rt = getattr(ctx, "runtime", None)
+    if rt is not None:
+        try:
+            rt.resume_after_relock()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def run(argv: list[str] | None = None) -> int:
@@ -340,6 +380,7 @@ def run(argv: list[str] | None = None) -> int:
         if cur is None or isinstance(cur, LockedWindow) or state.get("locked") is not None:
             return
         cur.hide()
+        stop_background_work(ctx)                  # WhatsApp engine, outreach runner, scheduler, in-flight search - NOW
         ctx.announcements.relock()                # stop the live connection; nothing stays on screen or connected
         lock = LockedWindow(ctx, LicenseBackend(), code, message)
         state["locked"] = lock
@@ -351,6 +392,7 @@ def run(argv: list[str] | None = None) -> int:
             lock.deleteLater()
             cur.show()
             ctx.announcements.unlocked()          # licensed again: reload + live push (release only)
+            resume_background_work(ctx)
         lock.unlocked.connect(back)
         lock.show()
         lock.activateWindow()

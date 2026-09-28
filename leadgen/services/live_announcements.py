@@ -188,8 +188,11 @@ class LiveAnnouncements(QObject):
 
     def _on_error(self, *_a) -> None:
         text = self._ws.errorString() if self._ws is not None else ""
-        if "401" in text or "403" in text:
+        if ("401" in text or "403" in text) and not self._got_http_denial:
             self._got_http_denial = True
+            # an explicit auth denial (the server refused the handshake): check the license NOW instead of just
+            # backing off and waiting - a revoked/expired license must not wait for the long "denied" retry delay.
+            self.refreshRequested.emit()
         if self._ws is not None and self._state == "connecting":   # never got connected: no 'disconnected' may follow
             QTimer.singleShot(0, self._schedule_retry)
 

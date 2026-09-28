@@ -718,8 +718,9 @@ class Runtime(QObject):
             return False
 
     # ---- teardown ----
-    def shutdown(self) -> None:
-        """Stop runner threads, then the WhatsApp session (page before profile). Idempotent."""
+    def _stop_engine(self) -> None:
+        """Cancel every runner thread, the background watch and its scrapers, and the shared WhatsApp session (which
+        kills the Baileys sidecar process, ``WaEngine.stop()``). Shared by ``shutdown()`` and ``stop_for_relock()``."""
         self.timer.stop()
         self.controller.stop_all(5000)
         if self._watch_running():
@@ -727,12 +728,6 @@ class Runtime(QObject):
             for sc in list(self._watch_scrapers):
                 sc.cancel()
             self._watch_worker.wait(5000)
-        for panel in list(self.panels):
-            try:
-                panel.shutdown()
-            except Exception:  # noqa: BLE001
-                log.exception("WhatsApp panel shutdown failed")
-        self.panels.clear()
         if self._session is not None:
             try:
                 self._session.shutdown()
@@ -740,6 +735,29 @@ class Runtime(QObject):
                 log.exception("WhatsApp session shutdown failed")
             self._session = None
         self._wa_sender = None
+
+    def shutdown(self) -> None:
+        """App exit: stop runner threads, then the WhatsApp session (page before profile). Idempotent."""
+        self._stop_engine()
+        for panel in list(self.panels):
+            try:
+                panel.shutdown()
+            except Exception:  # noqa: BLE001
+                log.exception("WhatsApp panel shutdown failed")
+        self.panels.clear()
+
+    def stop_for_relock(self) -> None:
+        """License lost while the app is running (revoked / expired / machine_mismatch, learned immediately - not
+        only at the next scheduled check): stop every background service AT ONCE, no restart required. Unlike
+        ``shutdown()`` this does not tear down the WhatsApp settings panel (a harmless, already-hidden widget behind
+        the lock screen); everything else recreates itself lazily once the app is licensed again."""
+        self._stop_engine()
+
+    def resume_after_relock(self) -> None:
+        """Licensed again after ``stop_for_relock()``: restart the background tick. The WhatsApp session and any
+        outreach runner are recreated lazily on next use."""
+        if not self.timer.isActive():
+            self.timer.start()
 
 
 def attach(ctx, **kwargs: Any) -> Runtime:
