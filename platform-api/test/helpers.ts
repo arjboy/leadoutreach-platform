@@ -55,6 +55,33 @@ export async function signupAndGetCookie(email: string, password = "correct hors
 export { extractCookie };
 
 export async function resetDb() {
-  const tables = ["login_attempts", "workspace_members", "workspaces", "password_reset_tokens", "email_verification_tokens", "sessions", "users", "rate_limits"];
+  const tables = [
+    // Phase 6 entitlements tables first -- several carry FKs into workspaces/plans/features/usage_metrics.
+    "usage_events",
+    "admin_audit",
+    "workspace_feature_overrides",
+    "workspace_limit_overrides",
+    "workspace_subscriptions",
+    "plan_features",
+    "plan_limits",
+    "plans",
+    "features",
+    "usage_metrics",
+    // Phase 1/2 tables.
+    "login_attempts",
+    "workspace_members",
+    "workspaces",
+    "password_reset_tokens",
+    "email_verification_tokens",
+    "sessions",
+    "users",
+    "rate_limits",
+  ];
   await E.DB.batch(tables.map((t) => E.DB.prepare(`DELETE FROM ${t}`)));
+}
+
+/** Promotes an already-signed-up user straight to admin/super_admin, bypassing the bootstrap-token flow --
+ * for tests that need an admin session without exercising bootstrap itself. */
+export async function makeAdmin(userId: string, role: "admin" | "super_admin" = "admin") {
+  await E.DB.prepare(`UPDATE users SET role = ?2 WHERE id = ?1`).bind(userId, role).run();
 }

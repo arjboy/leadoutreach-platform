@@ -15,6 +15,7 @@ export default defineConfig(async () => {
             SUPPORT_EMAIL: "support@example.test",
             RESEND_API_KEY: "",
             FROM_EMAIL: "",
+            BOOTSTRAP_ADMIN_TOKEN: "test-bootstrap-secret",
           },
         },
       }),
