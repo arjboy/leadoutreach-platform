@@ -36,7 +36,8 @@ JS_PATTERNS = {
 
 # pattern -> {relative file -> what PRIVACY.md calls it}. Every file must be named in PRIVACY.md.
 ALLOWED_PY = {
-    "requests": {"leadgen/services/email_auth.py": "5", "leadgen/services/netguard.py": "7"},
+    "requests": {"leadgen/services/email_auth.py": "5", "leadgen/services/netguard.py": "7",
+                 "leadgen/services/ai_providers.py": "10"},
     "urllib.request": {},
     "http.client": {"leadgen/services/wa_baileys.py": "loopback", "leadgen/services/netguard.py": "7"},
     "socket": {"leadgen/services/email_auth.py": "6", "leadgen/services/email_sender.py": "6",
@@ -65,6 +66,12 @@ ALLOWED_HOSTS = {
     "www.instagram.com": "profile link built from a handle (row 8, never fetched)",
     "wa.me": "click-to-chat link built for the user's browser (row 8)",
     "www.w3.org": "XML namespace in SVG markup, not a request",
+    "api.openai.com": "BYOK AI provider default endpoint (row 10, dormant - no screen calls it yet)",
+    "api.anthropic.com": "BYOK AI provider default endpoint (row 10, dormant - no screen calls it yet)",
+    "generativelanguage.googleapis.com": "BYOK AI provider default endpoint (row 10, dormant)",
+    "openrouter.ai": "BYOK AI provider default endpoint (row 10, dormant)",
+    "leadoutreach.app": "OpenRouter HTTP-Referer header value only, never fetched (row 10)",
+    "localhost": "BYOK custom/local provider endpoint, e.g. Ollama/LM Studio (row 10)",
 }
 _VENDORS = (r"sentry|posthog|mixpanel|segment|amplitude|google-analytics|googletagmanager|crashlytics|bugsnag|"
             r"datadog|newrelic|rollbar|appinsights|plausible|hotjar|opentelemetry")
@@ -150,8 +157,9 @@ def test_licensing_is_wired_only_through_the_startup_gate_and_disclosed():
         text = p.read_text(encoding="utf-8", errors="ignore")
         if re.search(r"leadgen\.licensing|from\s+\.+\s*licensing|from\s+\.+licensing|import\s+licensing", text):
             importers.append(_rel(p))
-    # keystore.py only borrows the local DPAPI sealing helper (usage-counter key); it never touches the network
-    assert importers == ["leadgen/keystore.py", "leadgen/ui/app.py"], importers
+    # keystore.py and ai_keystore.py only borrow the local DPAPI sealing helper (usage-counter key /
+    # BYOK AI provider keys); neither one touches the network itself
+    assert sorted(importers) == ["leadgen/ai_keystore.py", "leadgen/keystore.py", "leadgen/ui/app.py"], importers
     assert "leadgen/licensing" in PRIVACY and "release channel" in PRIVACY and "LEADGEN_CHANNEL=dev" in PRIVACY
 
 
