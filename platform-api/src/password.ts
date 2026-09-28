@@ -2,7 +2,11 @@
 // packages need native bindings the Workers runtime doesn't have.
 import { base64urlDecode, base64urlEncode, timingSafeEqualBytes } from "./util";
 
-const ITERATIONS = 210_000; // OWASP 2023 minimum for PBKDF2-SHA256
+// OWASP 2023 recommends 210,000 for PBKDF2-SHA256, but the real Cloudflare Workers production runtime
+// rejects any crypto.subtle PBKDF2 call above 100,000 iterations ("NotSupportedError: iteration counts
+// above 100000 are not supported") -- Miniflare/vitest-pool-workers do NOT enforce this limit, so it only
+// surfaces against the real platform. 100,000 is the platform ceiling and what we use.
+const ITERATIONS = 100_000;
 const SALT_BYTES = 16;
 const KEY_BYTES = 32;
 const ALGO_TAG = "pbkdf2";
