@@ -4,10 +4,12 @@ import { h, clear, fmtNum, fmtDate, fmtDateTime, termLabel, dialog, confirmDialo
 export const LIMITS = [
   ["leads_per_day", "Leads per day"], ["leads_per_month", "Leads per month"], ["searches_per_day", "Searches per day"],
   ["messages_per_day", "Messages per day (WhatsApp + email)"], ["whatsapp_accounts", "WhatsApp accounts"], ["email_accounts", "Email accounts"], ["projects", "Projects"],
+  ["ai_generations_per_day", "AI generations per day"],
 ];
 export const FEATURES = [
   ["schedules", "Schedules"], ["rotation", "Account rotation"], ["enrichment", "Enrichment"], ["import", "Import"],
   ["export", "Export"], ["google_signin", "Google sign-in"], ["live_announcements", "Live announcements"], ["campaigns", "Campaigns"],
+  ["ai_byok", "AI BYOK (bring your own AI key)"],
 ];
 const UNIT = { hours: 3600, days: 86400, months: 30 * 86400 };
 

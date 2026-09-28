@@ -18,9 +18,9 @@ import threading
 from typing import Any, Callable
 
 LIMIT_KEYS = ("leads_per_day", "leads_per_month", "searches_per_day", "messages_per_day", "whatsapp_accounts",
-              "email_accounts", "projects")
+              "email_accounts", "projects", "ai_generations_per_day")
 FEATURE_KEYS = ("schedules", "rotation", "enrichment", "import", "export", "google_signin", "live_announcements",
-                "campaigns")
+                "campaigns", "ai_byok")
 MAX_LIMIT = 1_000_000_000
 ENV_VAR = "LEADGEN_TEST_ENTITLEMENTS"
 
@@ -28,11 +28,13 @@ FEATURE_TITLES = {
     "schedules": "Schedules", "rotation": "Account rotation", "enrichment": "Contact enrichment",
     "import": "Import", "export": "Export", "google_signin": "Sign in with Google",
     "live_announcements": "Live announcements", "campaigns": "Campaigns",
+    "ai_byok": "AI BYOK (bring your own AI key)",
 }
 LIMIT_TITLES = {
     "leads_per_day": "New leads per day", "leads_per_month": "New leads per month",
     "searches_per_day": "Searches per day", "messages_per_day": "Messages per day",
     "whatsapp_accounts": "WhatsApp accounts", "email_accounts": "Email accounts", "projects": "Projects",
+    "ai_generations_per_day": "AI generations per day",
 }
 LOCKED_TIP = "Not included in your plan"
 LOCKED_HINT = "See plans"

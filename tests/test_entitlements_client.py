@@ -37,6 +37,12 @@ def test_object_basics():
     assert E.Entitlements.locked().limit("projects") == 0 and not E.Entitlements.locked().allows("export")
 
 
+def test_ai_byok_entitlement_keys():
+    e = E.Entitlements.from_dict({"features": {"ai_byok": False}, "limits": {"ai_generations_per_day": 5}})
+    assert e.allows("ai_byok") is False
+    assert e.limit("ai_generations_per_day") == 5
+
+
 def test_legacy_token_without_ent_is_unlimited(tmp_path):
     env = Env(tmp_path)
     _, key = env.key("year")

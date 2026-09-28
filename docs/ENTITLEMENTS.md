@@ -19,11 +19,12 @@ details, this document wins on entitlement semantics.
   "v": 1,
   "limits": {
     "leads_per_day": null, "leads_per_month": null, "searches_per_day": null,
-    "messages_per_day": null, "whatsapp_accounts": null, "email_accounts": null, "projects": null
+    "messages_per_day": null, "whatsapp_accounts": null, "email_accounts": null, "projects": null,
+    "ai_generations_per_day": null
   },
   "features": {
     "schedules": true, "rotation": true, "enrichment": true, "import": true,
-    "export": true, "google_signin": true, "live_announcements": true, "campaigns": true
+    "export": true, "google_signin": true, "live_announcements": true, "campaigns": true, "ai_byok": true
   },
   "policy": { "min_app_version": null, "offline_grace_days": null, "expiry_grace_days": 0 }
 }
@@ -37,12 +38,13 @@ Each value is an integer `>= 0` or `null`.
 * `searches_per_day`: lead searches started.
 * `messages_per_day`: ALL outbound messages, WhatsApp and email combined.
 * `whatsapp_accounts`, `email_accounts`: connected accounts (concurrent). `projects`: total projects.
+* `ai_generations_per_day`: AI (BYOK) generations run through the app's own AI providers.
 The server clamps values to `0..1_000_000_000`; unknown keys never appear.
 
 ### features
 Booleans. `false` = hidden/disabled in the UI and refused in the engine.
 `schedules`, `rotation` (account rotation), `enrichment`, `import`, `export`, `google_signin`,
-`live_announcements` (notification bell push), `campaigns`.
+`live_announcements` (notification bell push), `campaigns`, `ai_byok` (bring your own AI key).
 
 ### policy
 * `min_app_version` (string `x.y.z` or null): app versions below this are BLOCKED (update screen).

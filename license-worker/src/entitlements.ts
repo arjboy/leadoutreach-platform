@@ -1,7 +1,7 @@
 import { VERSION_RE } from "./util";
 
-export const LIMIT_KEYS = ["leads_per_day", "leads_per_month", "searches_per_day", "messages_per_day", "whatsapp_accounts", "email_accounts", "projects"] as const;
-export const FEATURE_KEYS = ["schedules", "rotation", "enrichment", "import", "export", "google_signin", "live_announcements", "campaigns"] as const;
+export const LIMIT_KEYS = ["leads_per_day", "leads_per_month", "searches_per_day", "messages_per_day", "whatsapp_accounts", "email_accounts", "projects", "ai_generations_per_day"] as const;
+export const FEATURE_KEYS = ["schedules", "rotation", "enrichment", "import", "export", "google_signin", "live_announcements", "campaigns", "ai_byok"] as const;
 export const MAX_LIMIT = 1_000_000_000;
 
 export interface Entitlements {
