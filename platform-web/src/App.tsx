@@ -5,6 +5,8 @@ import Landing from "./pages/Landing";
 import Login from "./pages/Login";
 import Signup from "./pages/Signup";
 import Home from "./pages/Home";
+import Leads from "./pages/Leads";
+import LeadDetail from "./pages/LeadDetail";
 
 export default function App() {
   return (
@@ -19,6 +21,22 @@ export default function App() {
             element={
               <RequireAuth>
                 <Home />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/leads"
+            element={
+              <RequireAuth>
+                <Leads />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/leads/:id"
+            element={
+              <RequireAuth>
+                <LeadDetail />
               </RequireAuth>
             }
           />

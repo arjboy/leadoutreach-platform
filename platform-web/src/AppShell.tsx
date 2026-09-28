@@ -17,7 +17,7 @@ const NAV: NavGroup[] = [
   {
     label: "Lead generation",
     items: [
-      { icon: "⌕", label: "Leads" },
+      { icon: "⌕", label: "Leads", path: "/leads" },
       { icon: "◎", label: "CRM" },
       { icon: "↗", label: "Outreach" },
     ],
