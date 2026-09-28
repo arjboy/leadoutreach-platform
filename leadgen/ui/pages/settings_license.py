@@ -10,9 +10,11 @@ from datetime import datetime
 
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QWidget
 
-from ... import branding
+from ... import branding, entitlements as ents
+from ...services.usage_meter import reset_text
 from .. import icons, theme
-from ..widgets import Card, ConfirmDialog, button, divider, label
+from ..widgets import Badge, Card, ConfirmDialog, button, divider, label
+from ..widgets.plan_widgets import LEVEL_ROLE, row_level, value_text
 from ..widgets.usage_toggle import UsageSharingToggle
 from .activation import ERROR_TEXT, ActionResult, LicenseInfo, _Spinner
 from .settings import Section
@@ -86,6 +88,28 @@ class LicenseSection(Section):
             self.values[key] = v
         card.add(grid)
         self.lay.addWidget(card)
+
+        ent = Card("Entitlements", "What your plan includes, and how much of today's allowance is used.",
+                   padding=20, spacing=10)
+        self.limits_grid = QGridLayout()
+        self.limits_grid.setHorizontalSpacing(20)
+        self.limits_grid.setVerticalSpacing(8)
+        self.limits_grid.setColumnStretch(1, 1)
+        ent.add(self.limits_grid)
+        self.no_limits_label = label("Every limit on this plan is unlimited.", "small", wrap=True)
+        self.no_limits_label.hide()
+        ent.add(self.no_limits_label)
+        ent.add(divider())
+        ent.add(label("Features", "caption"))
+        from ..widgets.base import FlowLayout
+        self.features_flow = FlowLayout()
+        self.features_flow.setContentsMargins(0, 0, 0, 0)
+        feat_host = QWidget()
+        feat_host.setLayout(self.features_flow)
+        ent.add(feat_host)
+        self.lay.addWidget(ent)
+        ctx.plan.changed.connect(self._render_entitlements)
+        ctx.plan.usageChanged.connect(self._render_entitlements)
 
         priv = Card("Usage data", padding=20, spacing=8)
         self.usage = UsageSharingToggle(ctx)          # the same single setting as Settings > General > Privacy
@@ -166,7 +190,39 @@ class LicenseSection(Section):
         self.values["expires"].setText("Lifetime" if i.lifetime else (fmt_date(i.expires_at) or "Not available"))
         self.values["checked"].setText(fmt_date(i.last_check, True) or "Not checked yet")
         self.values["transfers"].setText("Not known yet" if i.transfers_left is None else str(i.transfers_left))
+        self._render_entitlements()
         self._sync()
+
+    def _render_entitlements(self) -> None:
+        if not hasattr(self, "limits_grid"):
+            return
+        while self.limits_grid.count():
+            it = self.limits_grid.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+        rows = [r for r in self.ctx.plan.snapshot() if r["limit"] is not None]
+        self.no_limits_label.setVisible(not rows)
+        for i, row in enumerate(rows):
+            self.limits_grid.addWidget(label(row["title"], "small"), i, 0)
+            v = label(value_text(row), None)
+            lvl = row_level(row)
+            if lvl in ("warn", "full"):
+                v.setStyleSheet(f"font-weight: 600; color: {theme.hex_(LEVEL_ROLE[lvl])};")
+            else:
+                v.setStyleSheet("font-weight: 600;")
+            self.limits_grid.addWidget(v, i, 1)
+            reset = label(reset_text(row["scope"]) if lvl == "full" else "", "faint")
+            self.limits_grid.addWidget(reset, i, 2)
+        while self.features_flow.count():
+            it = self.features_flow.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+        e = self.ctx.plan.ent()
+        for key in ents.FEATURE_KEYS:
+            on = e.allows(key)
+            b = Badge(ents.FEATURE_TITLES[key], role="success" if on else "neutral", dot=True)
+            b.setToolTip("Included in your plan" if on else ents.LOCKED_TIP)
+            self.features_flow.insertWidget(self.features_flow.count(), b)
 
     def dereg_block_reason(self) -> str:
         i = self.info

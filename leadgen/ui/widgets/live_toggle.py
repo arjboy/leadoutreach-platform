@@ -25,6 +25,8 @@ class LiveAnnouncementsToggle(QWidget):
         self.box.toggled.connect(self._changed)
         lay.addWidget(self.box)
         ctx.settingsChanged.connect(self._sync)
+        from .plan_widgets import lock_widget
+        lock_widget(ctx, self.box, "live_announcements", icon=False)
 
     def _sync(self, key: str) -> None:
         if key == la.SETTING_KEY:

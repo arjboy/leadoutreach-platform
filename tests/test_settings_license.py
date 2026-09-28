@@ -69,6 +69,53 @@ def section(ctx, backend, answer=True, relocks=None):
     return s
 
 
+def plan_env(monkeypatch, limits=None, features=None):
+    import json
+
+    from leadgen import entitlements as E
+    monkeypatch.setenv(E.ENV_VAR, json.dumps({"limits": limits or {}, "features": features or {}}))
+
+
+def test_entitlements_table_shows_limits_used_and_features(ctx, monkeypatch):
+    plan_env(monkeypatch, {"leads_per_day": 10, "messages_per_day": 0}, {"export": False, "campaigns": False})
+    from leadgen.services import usage_meter
+    usage_meter.meter_for(ctx.repo).add("leads_added", 9)
+    ctx.plan.refresh()
+    s = section(ctx, FakeBackend())
+    texts = [s.limits_grid.itemAtPosition(r, 0).widget().text() for r in range(s.limits_grid.rowCount())
+            if s.limits_grid.itemAtPosition(r, 0)]
+    assert "New leads per day" in texts and "Messages per day" in texts
+    assert s.no_limits_label.isHidden()
+    vals = [s.limits_grid.itemAtPosition(r, 1).widget().text() for r in range(s.limits_grid.rowCount())
+           if s.limits_grid.itemAtPosition(r, 1)]
+    assert "9 / 10" in vals and "0 / 0" in vals
+    badges = [s.features_flow.itemAt(i).widget() for i in range(s.features_flow.count())]
+    export_badge = next(b for b in badges if b.text() == "Export")
+    campaigns_badge = next(b for b in badges if b.text() == "Campaigns")
+    assert export_badge._role == "neutral" and campaigns_badge._role == "neutral"
+    schedules_badge = next(b for b in badges if b.text() == "Schedules")
+    assert schedules_badge._role == "success"
+
+
+def test_entitlements_table_says_unlimited_when_plan_has_no_limits(ctx, monkeypatch):
+    from leadgen import entitlements as E
+    monkeypatch.delenv(E.ENV_VAR, raising=False)
+    E.set_provider(None)
+    ctx.plan.refresh()
+    s = section(ctx, FakeBackend())
+    assert not s.no_limits_label.isHidden() and s.limits_grid.count() == 0
+
+
+def test_entitlements_table_updates_live_on_plan_change(ctx, monkeypatch):
+    plan_env(monkeypatch, {"leads_per_day": 5})
+    ctx.plan.refresh()
+    s = section(ctx, FakeBackend())
+    assert s.no_limits_label.isHidden() and s.limits_grid.count() >= 1
+    plan_env(monkeypatch, {})
+    ctx.plan.refresh()
+    assert s.no_limits_label.isHidden() is False
+
+
 def test_dev_channel_message(ctx):
     s = section(ctx, None)
     assert s.dev_label.text() == "Development build — license not required"

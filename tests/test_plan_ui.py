@@ -150,6 +150,85 @@ def test_dashboard_import_export_actions_lock_live(ctx, monkeypatch):
     assert not pw.is_locked(imp_btn)
 
 
+def test_campaigns_page_is_locked_when_the_feature_is_off(ctx, monkeypatch):
+    from leadgen.ui.pages import campaigns as campaigns_mod
+
+    plan(monkeypatch, features={"campaigns": False})
+    ctx.plan.refresh()
+    page = campaigns_mod.create(ctx)
+    assert isinstance(page, pw.FeatureGate) and page.locked
+    assert page._stack.currentWidget() is not page.inner
+    plan(monkeypatch, features={"campaigns": True})
+    ctx.plan.refresh()
+    assert not page.locked and page._stack.currentWidget() is page.inner
+
+
+def test_outreach_schedules_section_and_button_lock(ctx, monkeypatch):
+    from leadgen.ui.pages.outreach import ChannelView
+
+    plan(monkeypatch, features={"schedules": False})
+    ctx.plan.refresh()
+    view = ChannelView(ctx, "whatsapp")
+    assert pw.is_locked(view.sections._buttons["schedules"])
+    gate = view.stack.widget(2)
+    assert isinstance(gate, pw.FeatureGate) and gate.locked
+    plan(monkeypatch, features={"schedules": True})
+    ctx.plan.refresh()
+    assert not pw.is_locked(view.sections._buttons["schedules"]) and not gate.locked
+
+
+def test_rotation_checkbox_locks(ctx, monkeypatch):
+    from leadgen.ui.widgets.account_chips import AccountChips
+
+    plan(monkeypatch, features={"rotation": False})
+    ctx.plan.refresh()
+    chips = AccountChips(ctx, "whatsapp")
+    assert pw.is_locked(chips.rotate)
+    plan(monkeypatch, features={"rotation": True})
+    ctx.plan.refresh()
+    assert not pw.is_locked(chips.rotate)
+
+
+def test_live_announcements_toggle_locks(ctx, monkeypatch):
+    from leadgen.ui.widgets.live_toggle import LiveAnnouncementsToggle
+
+    plan(monkeypatch, features={"live_announcements": False})
+    ctx.plan.refresh()
+    t = LiveAnnouncementsToggle(ctx)
+    assert pw.is_locked(t.box)
+    plan(monkeypatch, features={"live_announcements": True})
+    ctx.plan.refresh()
+    assert not pw.is_locked(t.box)
+
+
+def test_google_signin_button_locks_smtp_stays_available(ctx, monkeypatch):
+    from leadgen.ui.settings_email import EmailSettings
+
+    plan(monkeypatch, features={"google_signin": False})
+    ctx.plan.refresh()
+    s = EmailSettings(ctx)
+    assert pw.is_locked(s.panel.google_btn)
+    assert s.panel.add_btn.isEnabled()                    # SMTP is still allowed
+    plan(monkeypatch, features={"google_signin": True})
+    ctx.plan.refresh()
+    assert not pw.is_locked(s.panel.google_btn)
+
+
+def test_whatsapp_add_account_over_limit_shows_a_friendly_dialog(ctx, monkeypatch):
+    from leadgen.ui.widgets.whatsapp_panel import WhatsAppPanel
+
+    plan(monkeypatch, {"whatsapp_accounts": 0})
+    ctx.plan.refresh()
+    panel = WhatsAppPanel(repo=ctx.repo)
+    shown = []
+    monkeypatch.setattr("leadgen.ui.widgets.dialogs.AlertDialog.show", staticmethod(
+        lambda *a, **k: shown.append(a[2] if len(a) > 2 else k.get("body"))))
+    monkeypatch.setattr("leadgen.ui.widgets.whatsapp_panel.PromptDialog.ask", staticmethod(lambda *a, **k: "Main"))
+    panel.add_account()
+    assert shown and "doesn't include WhatsApp" in shown[0]
+    assert ctx.repo.list_wa_accounts() == []
+
+
 def test_leads_page_import_export_buttons_lock(ctx, monkeypatch):
     from leadgen.ui.pages.leads import LeadsPage
 

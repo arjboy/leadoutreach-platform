@@ -281,7 +281,9 @@ class CampaignsPage(Page):
 
 
 def create(ctx) -> CampaignsPage:
-    return CampaignsPage(ctx)
+    from ..widgets.plan_widgets import FeatureGate
+
+    return FeatureGate(ctx, "campaigns", CampaignsPage(ctx))
 
 
 registry.register_page("campaigns", "Campaigns", "kanban", create, 50)

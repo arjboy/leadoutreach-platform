@@ -83,6 +83,8 @@ class AccountChips(QFrame):
                                "limit and warm-up; capped, paused or disconnected accounts are skipped.")
         self.rotate.toggled.connect(self._rotate_toggled)
         lay.addWidget(self.rotate)
+        from .plan_widgets import lock_widget
+        lock_widget(ctx, self.rotate, "rotation", icon=False)
         self.b_manage = button("Manage accounts", "sliders", "ghost", "sm")
         self.b_manage.clicked.connect(lambda: ctx.navigate("settings", section=channel))
         lay.addWidget(self.b_manage)

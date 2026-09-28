@@ -26,6 +26,9 @@ class EmailSettings(QWidget):
                 b.setProperty("variant", variant)
             if b is not None:
                 b.setCursor(Qt.CursorShape.PointingHandCursor)
+        if getattr(self.panel, "google_btn", None) is not None:
+            from .widgets.plan_widgets import lock_widget
+            lock_widget(ctx, self.panel.google_btn, "google_signin", icon=False)
         lay.addWidget(card)
         self.limits = LimitsCard(ctx.repo, "email")
         lay.addWidget(self.limits)

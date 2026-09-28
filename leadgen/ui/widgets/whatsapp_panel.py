@@ -487,7 +487,12 @@ class WhatsAppPanel(QWidget):
                                       confirm_text="Continue", value=f"Account {n}", icon="message")
         if label_text is None:
             return
-        self._link_id = self.session.add_account(label_text)
+        try:
+            self._link_id = self.session.add_account(label_text)
+        except ValueError as exc:                          # a plan limit (whatsapp_accounts) refused it
+            from .dialogs import AlertDialog
+            AlertDialog.show(self, "Can't add another account", str(exc))
+            return
         self._pair_mode = False
         self.pair_code.setText("")
         self._update_link()

@@ -109,6 +109,22 @@ class ConfirmDialog(StyledDialog):
         return cls(parent, title, body, confirm_text, danger=danger, icon=icon).exec() == QDialog.DialogCode.Accepted
 
 
+class AlertDialog(StyledDialog):
+    """A single-button 'OK' notice (e.g. a plan limit refusal) - the styled replacement for QMessageBox.warning."""
+
+    def __init__(self, parent: QWidget | None, title: str, body: str = "", role: str = "warning",
+                 icon: str | None = "alert") -> None:
+        super().__init__(parent, title, body, icon, role)
+        self.ok_btn = button("OK", variant="primary")
+        self.ok_btn.clicked.connect(self.accept)
+        self.ok_btn.setDefault(True)
+        self.buttons.addWidget(self.ok_btn)
+
+    @classmethod
+    def show(cls, parent, title: str, body: str = "", role: str = "warning", icon: str | None = "alert") -> None:
+        cls(parent, title, body, role, icon).exec()
+
+
 class PromptDialog(StyledDialog):
     def __init__(self, parent: QWidget | None, title: str, body: str = "", placeholder: str = "",
                  confirm_text: str = "Save", value: str = "", icon: str | None = "edit") -> None:

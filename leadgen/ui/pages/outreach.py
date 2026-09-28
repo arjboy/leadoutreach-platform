@@ -20,6 +20,7 @@ from ..widgets.runner_strip import CHANNEL_NAME, ConnectCallout, RunnerStrip
 from ..widgets.template_editor import TemplatesPanel
 from ..widgets.account_chips import AccountChips
 from ..widgets.banners import PausedBanner, ReviewBanner, ReviewDialog
+from ..widgets.plan_widgets import FeatureGate, lock_widget
 from ..widgets.privacy_panel import PrivacyPanel
 from ..widgets.schedules_panel import SchedulesPanel
 from ..widgets.status_panel import MessagingStatusPanel
@@ -102,9 +103,12 @@ class ChannelView(QWidget):
         self.queue.setMinimumHeight(430)
         self.stack.addWidget(self.queue)
         self.stack.addWidget(self.templates)
-        self.stack.addWidget(self.schedules)
+        self.stack.addWidget(FeatureGate(ctx, "schedules", self.schedules,
+                                         text="Recurring sends aren't part of your plan. Start runs manually from "
+                                              "the Queue instead."))
         lay.addWidget(self.stack, 1)
         self.sections.changed.connect(self.show_section)
+        lock_widget(ctx, self.sections._buttons["schedules"], "schedules", icon=False)
 
         self.rt.controller.queueChanged.connect(self.queue.schedule_refresh)
         self.queue.changed.connect(self.strip.update_view)
