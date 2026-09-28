@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import admin from "./routes/admin";
 import auth from "./routes/auth";
 import type { Env } from "./types";
 import { json } from "./util";
@@ -13,12 +14,13 @@ app.use(
   cors({
     origin: (origin, c) => (origin === c.env.WEB_ORIGIN ? origin : null),
     credentials: true,
-    allowMethods: ["GET", "POST"],
-    allowHeaders: ["content-type"],
+    allowMethods: ["GET", "POST", "PUT", "DELETE"],
+    allowHeaders: ["content-type", "x-bootstrap-admin-token"],
   }),
 );
 
 app.route("/api/auth", auth);
+app.route("/api/admin", admin);
 
 app.notFound((c) => json({ error: "Not found" }, 404));
 
