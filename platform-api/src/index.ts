@@ -1,0 +1,30 @@
+import { Hono } from "hono";
+import { cors } from "hono/cors";
+import auth from "./routes/auth";
+import type { Env } from "./types";
+import { json } from "./util";
+
+const app = new Hono<{ Bindings: Env }>();
+
+// The frontend (platform-web) runs on a different origin and needs cookies sent cross-origin, so we read
+// the allowed origin from env rather than hardcoding it, and never use "*" together with credentials.
+app.use(
+  "/api/*",
+  cors({
+    origin: (origin, c) => (origin === c.env.WEB_ORIGIN ? origin : null),
+    credentials: true,
+    allowMethods: ["GET", "POST"],
+    allowHeaders: ["content-type"],
+  }),
+);
+
+app.route("/api/auth", auth);
+
+app.notFound((c) => json({ error: "Not found" }, 404));
+
+app.onError((err, c) => {
+  console.error(JSON.stringify({ level: "error", msg: "unhandled error", path: c.req.path, error: String(err) }));
+  return json({ error: "Unexpected server error" }, 500);
+});
+
+export default app;
