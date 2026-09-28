@@ -24,8 +24,8 @@
   "vars": {
     "PUBLISHER_NAME": "Arth",
     "PRODUCT_NAME": "LeadOutreach",
-    "SUPPORT_EMAIL": "",
-    "DOWNLOAD_URL": "",
+    "SUPPORT_EMAIL": "arth.j1911@gmail.com",
+    "DOWNLOAD_URL": "https://leadgen-license.leadgen-license-worker.workers.dev/download",
     "FROM_EMAIL": "",
     "OFFLINE_GRACE_DAYS": "7",
     "AUTO_REVOKE_ON_REFUND": "true",
