@@ -17,6 +17,8 @@
   "vars": {
     "SUPPORT_EMAIL": "arth.j1911@gmail.com",
     "COOKIE_DOMAIN": "",
-    "WEB_ORIGIN": "https://leadoutreach-platform.pages.dev"
+    "WEB_ORIGIN": "https://leadoutreach-platform.pages.dev",
+    "RESEND_API_KEY": "",
+    "FROM_EMAIL": ""
   }
 }
