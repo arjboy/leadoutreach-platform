@@ -4,7 +4,7 @@ import RequireAuth from "./RequireAuth";
 import Landing from "./pages/Landing";
 import Login from "./pages/Login";
 import Signup from "./pages/Signup";
-import Dashboard from "./pages/Dashboard";
+import Home from "./pages/Home";
 
 export default function App() {
   return (
@@ -18,7 +18,7 @@ export default function App() {
             path="/dashboard"
             element={
               <RequireAuth>
-                <Dashboard />
+                <Home />
               </RequireAuth>
             }
           />
