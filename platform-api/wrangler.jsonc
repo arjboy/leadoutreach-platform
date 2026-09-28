@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "leadoutreach-platform-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-01-15",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "leadoutreach-platform",
+      "database_id": "bf23e1c5-f110-4a09-ad90-f0f5237b9f6f",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "SUPPORT_EMAIL": "arth.j1911@gmail.com",
+    "COOKIE_DOMAIN": "",
+    "WEB_ORIGIN": "https://leadoutreach-platform.pages.dev"
+  }
+}
