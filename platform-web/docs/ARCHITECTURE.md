@@ -17,7 +17,7 @@ No login required. This is the "cinematic, bento, expressive" layer — go bold 
 
 | Page | Route | Status | Purpose / key elements |
 |---|---|---|---|
-| Landing | `/` | ✅ | Hero (headline, subhead, dual CTA), bento feature grid (6 cards: Lead discovery, CRM, Outreach, AI assistant, Content studio, Analytics), 4-step "how it works", final CTA, footer |
+| Landing | `/` | ✅ Rebuilt to the 12-section homepage plan (nav, hero, Find/Reach/Market/Grow, AI assistant, lead→customer, workflows canvas, content+ads, analytics, why, pricing, final CTA, footer). Hero is a **real screenshot of our own dashboard** (`public/app-preview.jpg` + `app-preview-mobile.jpg`) of a seeded sample workspace ("John Doe"), floating and tilting with the cursor (reduced-motion/touch respected). Every mock is labelled sample/illustrative; unbuilt capabilities carry a "Soon"/"Drafts" tag; pricing is pulled live from `/api/plans`. Original notes: | Hero (headline, subhead, dual CTA), bento feature grid (6 cards: Lead discovery, CRM, Outreach, AI assistant, Content studio, Analytics), 4-step "how it works", final CTA, footer |
 | Pricing | `/pricing` | ✅ | Plan cards from public `GET /api/plans` (visible+active plans only; price, features, limits exactly as the admin configured them — nothing defaulted; empty state when none). CTA: signup when logged out; for a logged-in unsubscribed user the checkout button is disabled with an honest "not available yet" until a payment provider is chosen |
 | Privacy | external | ✅ | Currently reused from the desktop app's site (`leadgen-license...workers.dev/privacy`) — written for the desktop product specifically ("Windows desktop software"), needs a platform-specific rewrite eventually |
 | Terms | external | ✅ | Same caveat as Privacy |
@@ -141,3 +141,11 @@ UI built over the existing tested `/api/admin/*` API (browser-verified end to en
 - **Two visual layers**: marketing (Landing/Pricing/etc.) can be bold/bento/cinematic; the app itself stays dense and functional.
 - **Sidebar nav structure** (`AppShell.tsx`) already reflects the intended full nav — Overview, AI Assistant, Leads/CRM/Outreach, Campaigns/Ads/Social/Content, Analytics/Attribution, Desktop App/Integrations/Settings. Unbuilt items show as visibly disabled ("Not built yet"), never as dead or fake links.
 - **Multi-tenancy**: every workspace-scoped API route requires `requireWorkspaceMember` — this is load-bearing security, not something to route around from the frontend.
+
+---
+
+## Responsive
+
+Landing, auth, onboarding, pricing, the app and the admin panel were checked at 320 / 390 / 768px on ~30 routes with no horizontal overflow. On ≤860px the sidebar becomes a slide-in drawer (menu button in a top bar), tables scroll horizontally inside their container, and grids stack. The hero uses the mobile dashboard screenshot on ≤700px.
+
+Regenerating the hero screenshots: seed a demo workspace locally, then screenshot `/dashboard` at 1360×860 (desktop) and 390×780 @3x (mobile). The dashboard numbers come from the real `/analytics` endpoint over the seeded rows.

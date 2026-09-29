@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "./AuthContext";
 
@@ -60,10 +60,17 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const { user, isAdmin, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const [open, setOpen] = useState(false);
+  const go = (path: string) => { setOpen(false); navigate(path); };
 
   return (
     <div className="shell">
-      <aside className="sidebar">
+      <div className="mobile-bar">
+        <button className="menu-btn" aria-label="Open menu" aria-expanded={open} onClick={() => setOpen(true)}>☰</button>
+        <span className="brand"><span className="brand-mark">✦</span> LeadOutreach</span>
+      </div>
+      {open && <div className="sidebar-overlay" onClick={() => setOpen(false)} />}
+      <aside className={`sidebar${open ? " open" : ""}`}>
         <div className="sidebar-brand brand">
           <span className="brand-mark">✦</span> LeadOutreach
         </div>
@@ -76,7 +83,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
                 <div
                   key={item.label}
                   className={`nav-item${active ? " active" : ""}${!item.path ? " disabled" : ""}`}
-                  onClick={() => item.path && navigate(item.path)}
+                  onClick={() => item.path && go(item.path)}
                   title={item.path ? undefined : "Not built yet"}
                 >
                   <span className="nav-icon">{item.icon}</span>
@@ -88,14 +95,16 @@ export default function AppShell({ children }: { children: ReactNode }) {
         ))}
         {isAdmin && (
           <div className="nav-group">
-            <div className="nav-item" onClick={() => navigate("/admin")}>
+            <div className="nav-item" onClick={() => go("/admin")}>
               <span className="nav-icon">⚙</span>Admin panel
             </div>
           </div>
         )}
         <div className="sidebar-footer">
-          <span className="faint small">{user?.email}</span>
-          <a href="#logout" className="small faint" onClick={(e) => { e.preventDefault(); logout().then(() => navigate("/login")); }}>Log out</a>
+          <span className="sidebar-user">
+            <span className="faint small sidebar-email">{user?.email}</span>
+            <a href="#logout" className="small faint" onClick={(e) => { e.preventDefault(); logout().then(() => navigate("/login")); }}>Log out</a>
+          </span>
           <span className="avatar">{user ? initials(user.name, user.email) : ""}</span>
         </div>
       </aside>

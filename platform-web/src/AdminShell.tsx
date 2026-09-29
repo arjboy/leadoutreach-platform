@@ -14,9 +14,15 @@ const ITEMS = [
 
 export default function AdminShell({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
   const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
   return (
     <div className="shell">
-      <aside className="sidebar">
+      <div className="mobile-bar">
+        <button className="menu-btn" aria-label="Open menu" aria-expanded={open} onClick={() => setOpen(true)}>☰</button>
+        <span className="brand"><span className="brand-mark">✦</span> Admin</span>
+      </div>
+      {open && <div className="sidebar-overlay" onClick={() => setOpen(false)} />}
+      <aside className={`sidebar${open ? " open" : ""}`} onClick={() => setOpen(false)}>
         <div className="sidebar-brand brand">
           <span className="brand-mark">✦</span> Admin
         </div>
