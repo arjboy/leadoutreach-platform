@@ -153,3 +153,4 @@ Everything below already has a working, tested backend at `/api/admin/*` (Phase 
 - **Multi-tenancy**: every workspace-scoped API route requires `requireWorkspaceMember` — this is load-bearing security, not something to route around from the frontend.
 
 <!-- Workers Builds Git integration test marker: 2026-09-29T10:18:09Z -->
+<!-- Workers Builds live-test: 2026-09-29T10:45:51Z -->
