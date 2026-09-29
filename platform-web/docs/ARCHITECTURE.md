@@ -54,18 +54,15 @@ Backend: `workspace_profiles` table (migration 0005); `GET/PUT /api/workspaces/:
 
 ---
 
-## Billing / Payment (new — not started)
+## Billing / Payment (Razorpay)
 
-Only shown to users who are logged in but **not subscribed** (see Routing logic).
+Provider chosen: **Razorpay** (Stripe may be added later). Built, but **cannot charge anyone until you configure it** — with no keys, checkout reports "not available" and nothing else changes.
 
-| Page | Status | Notes |
-|---|---|---|
-| Choose plan / checkout | ⬜ | **Blocked on a decision: payment provider (Stripe vs Razorpay vs both).** Not built on purpose — nothing that charges real money until that's decided |
-| Payment success | ⬜ | Confirms subscription activated, routes into onboarding or the app |
-| Payment failed/cancelled | ⬜ | Clear reason, retry path |
-| Billing settings | ⬜ | Part of Settings (below) — current plan, change plan, cancel, invoices |
-
-**Backend needed:** checkout session creation, webhook receiver to verify payment and flip `workspace_subscriptions.status`, the payment provider's SDK. Nothing here should ever activate a plan from a frontend-reported "success" alone — only a verified server-side webhook.
+- Amounts live in Razorpay's own plans. In the admin panel each plan gets a **Razorpay plan id** and **billing cycles** (Razorpay's `total_count`); a plan without both isn't checkout-ready (`checkout_ready` on `GET /api/plans`). No prices are hardcoded anywhere.
+- `POST /api/workspaces/:id/billing/checkout` (owner/admin) creates a Razorpay *subscription* and stores its id; it never activates anything. `/confirm` verifies Razorpay's checkout-callback signature for UX only.
+- **Only `POST /api/webhooks/razorpay` activates a plan**: HMAC-SHA256 signature over the raw body, idempotent on event id, matched strictly on the stored subscription id (client-supplied notes are ignored). Events map to `active` / `past_due` / `cancelled` / `expired`.
+- Secrets to set (`wrangler secret put`): `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`; point a Razorpay webhook at `https://<api>/api/webhooks/razorpay` for the `subscription.*` events. **Not yet exercised against real Razorpay** (test-mode run still needed) — the signature/activation logic is covered by unit tests only.
+- Pricing page opens Razorpay Checkout for a checkout-ready plan and polls until the webhook has activated the workspace. Billing tab in Settings shows plan/usage and cancel-at-cycle-end.
 
 ---
 
@@ -86,38 +83,36 @@ Workspace subscription active or trialing?
 
 ---
 
-## Layer B — The app (the "OS"), behind login + subscription
+## Layer B — The app (the "OS"), behind login + onboarding + subscription
 
-Restrained, functional, high information density — per your earlier "UI later" instruction, most of these are backend-first when built.
+Functional pages exist for every area below; **visual design is intentionally minimal** (owner is designing the UI). Every workspace route is membership-gated; features an admin has *defined* are enforced via plan/override, undefined ones are open (`featureAllowed` / `meterIfConfigured` — the admin panel is the only place that turns enforcement on).
 
-| Page | Route | Status | Purpose |
+| Page | Route | Status | What's real |
 |---|---|---|---|
-| Home / AI hero | `/dashboard` | ✅ | Greeting, AI command input (not yet wired to a real AI backend), quick actions, usage stat row (currently honest zeros) |
-| Leads | `/leads` | ✅ | List, filter, search, CSV import, add lead |
-| Lead detail | `/leads/:id` | ✅ | Full fields, pipeline, notes, tasks, activity feed |
-| AI Assistant | — | ⬜ | Dedicated full-page chat/command surface (the home hero is a preview of this, not a replacement) — depends on AI infra existing first |
-| Outreach / Sequences | — | ⬜ | Next planned phase — email/WhatsApp automation on top of Leads |
-| Campaigns | — | ⬜ | Not started |
-| Content Studio | — | ⬜ | Not started |
-| Media Library | — | ⬜ | Not started |
-| Social | — | ⬜ | Not started — remember: real publishing needs each platform's developer approval, which needs a live domain + privacy policy first |
-| Ads | — | ⬜ | Not started — same external-approval caveat |
-| Analytics | — | ⬜ | Not started. Must show real numbers only — the CRM/Leads data already gives a real starting point (lead counts, pipeline stages) |
-| Integrations | — | ⬜ | Not started (connect email/WhatsApp/social/ad accounts) |
-| Desktop App | — | ⬜ | Not started — license status, download links (the desktop app already has a real download page at the license-worker site, this would surface that inside the platform instead) |
-| Usage | — | ⬜ | Not started — would render `resolveEntitlements()` + usage against limits, once a real plan defines any |
+| Home | `/dashboard` | ✅ | AI hero input is still a preview (not wired — use AI Assistant) |
+| AI Assistant | `/assistant` | ✅ | Chat over the workspace's **own** provider key (Anthropic/OpenAI); persisted per user; business profile + brand tone in the system prompt; metered on `ai_requests` if the admin defined it (refunded on provider failure). Advises/drafts only — takes no actions |
+| Leads / Lead detail | `/leads`, `/leads/:id` | ✅ | |
+| CRM | `/crm` | ✅ | Pipeline board with stage moves |
+| Outreach | `/outreach` | ✅ | Email sequences (steps, delays, `{{name}}` etc.), enrollment, message log, run-now + 15‑min cron. **Sends nothing unless `RESEND_API_KEY`+`FROM_EMAIL` are set** — otherwise reports "not configured" and logs/advances nothing. Stops on reply/engagement. No unsubscribe/compliance footer yet — needed before real cold-email volume |
+| Workflows | `/workflows`, `/workflows/:id` | ✅ | React Flow editor; nodes: trigger, create task, set pipeline, add note, enroll in sequence, condition (yes/no), AI note. Manual run on a lead + `lead_created` trigger (manual create only, not CSV import). "Build with AI" drafts a validated graph from a description (your AI key); run history |
+| Campaigns | `/campaigns` | ✅ | Records (name/objective/status/notes); not yet linked to sequences in the UI (API supports `sequence_id`) |
+| Content | `/content` | ✅ | Library + AI copy generator (your key) |
+| Media | `/media` | ✅ | Link library only — direct upload needs an R2 bucket (not provisioned) |
+| Social / Ads | `/social`, `/ads` | ✅ drafts | Planning/drafts only. **No publishing** — needs each network's developer approval |
+| Analytics / Attribution | `/analytics`, `/attribution` | ✅ | Real queries only: pipeline, sources, niches, cities, leads/day, tasks, outreach outcomes, per-sequence enrolled→engaged→won |
+| Integrations | `/integrations` | ✅ | Honest status: email, AI key; WhatsApp/social/ads shown as unavailable with reasons |
+| Desktop App | `/desktop` | ✅ | Link out to the desktop product's own site (licensing untouched) |
+| Settings | `/settings` | ✅ | Account (name/password), Business profile, Brand, AI keys (encrypted), Notifications (stored only — nothing is sent), Team (add *existing* users; no invite emails), Billing/usage |
+| Forgot / reset / verify email | `/forgot-password`, `/reset-password`, `/verify-email` | ✅ | Emails can't actually be delivered until an email provider is configured |
 
-### Settings (sub-area of the app)
+### Server configuration checklist (nothing below is set by the code)
 
-| Section | Status | Notes |
-|---|---|---|
-| Account (name, email, password) | ⬜ | Not started |
-| Workspace (business info, from onboarding) | ⬜ | Not started |
-| Brand (logo, colors, tone — for future AI content generation) | ⬜ | Not started |
-| AI / BYOK | ⬜ | Not started. The **desktop app already has a full BYOK implementation** (`leadgen/ai_keystore.py`, `leadgen/services/ai_providers.py`) — same design, needs its own TypeScript implementation for the web platform since it's a different runtime |
-| Notifications | ⬜ | Not started |
-| Billing | ⬜ | Not started (see Billing section above) |
-| Team / members | ⬜ | `workspace_members` table already supports roles (owner/admin/member); no UI yet |
+| Secret / var | Effect if unset |
+|---|---|
+| `KEY_ENCRYPTION_SECRET` | AI keys can't be stored (refused, never plaintext) |
+| `RESEND_API_KEY` + `FROM_EMAIL` | No emails: outreach, verification, password reset |
+| `RAZORPAY_KEY_ID/_SECRET/_WEBHOOK_SECRET` | No online checkout |
+| `BOOTSTRAP_ADMIN_TOKEN` | (already set) first-admin promotion |
 
 ---
 
@@ -132,8 +127,8 @@ UI built over the existing tested `/api/admin/*` API (browser-verified end to en
 | Usage metrics | `/admin/usage-metrics` | ✅ | Define metered quantities, unit, reset period |
 | Workspaces | `/admin/workspaces`, `/admin/workspaces/:id` | ✅ | List; per-workspace subscription (plan + status), feature/limit overrides, effective entitlements |
 | Audit log | `/admin/audit` | ✅ | Paginated |
-| Overview / dashboard | — | ⬜ | Needs new summary queries |
-| Users | — | ⬜ | Needs a new `GET /api/admin/users` |
+| Overview | `/admin/overview` | ✅ | User/workspace/lead counts, workspaces by subscription status |
+| Users | `/admin/users` | ✅ | Search; super_admin can change roles (never their own) |
 | AI providers / Integrations health / Feature flags / Support tickets / System settings | — | ⬜ | Not started |
 
 **Access control:** `users.role` (`user`/`admin`/`super_admin`); one-time token-gated bootstrap promotes the first admin (`platform-api/src/rbac.ts`).

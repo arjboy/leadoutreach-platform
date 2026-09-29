@@ -113,6 +113,8 @@ function PlanForm({ plan, onSave, onDelete }: { plan: AdminPlan; onSave: (d: Par
     price_display: plan.price_display ?? "",
     billing_period: plan.billing_period,
     trial_days: String(plan.trial_days),
+    razorpay_plan_id: plan.razorpay_plan_id ?? "",
+    billing_cycles: plan.billing_cycles ? String(plan.billing_cycles) : "",
     visible: plan.visible,
     active: plan.active,
   });
@@ -127,6 +129,8 @@ function PlanForm({ plan, onSave, onDelete }: { plan: AdminPlan; onSave: (d: Par
           price_display: f.price_display.trim() ? f.price_display : null,
           billing_period: f.billing_period,
           trial_days: Number(f.trial_days) || 0,
+          razorpay_plan_id: f.razorpay_plan_id.trim() || null,
+          billing_cycles: f.billing_cycles.trim() ? Number(f.billing_cycles) : null,
           visible: f.visible,
           active: f.active,
         });
@@ -153,6 +157,14 @@ function PlanForm({ plan, onSave, onDelete }: { plan: AdminPlan; onSave: (d: Par
         <label>
           Trial days
           <input type="number" min={0} step={1} value={f.trial_days} onChange={(e) => setF({ ...f, trial_days: e.target.value })} />
+        </label>
+        <label>
+          Razorpay plan id (plan_XXXX, created in your Razorpay dashboard — the amount lives there)
+          <input value={f.razorpay_plan_id} onChange={(e) => setF({ ...f, razorpay_plan_id: e.target.value })} placeholder="blank = no online checkout" />
+        </label>
+        <label>
+          Billing cycles per subscription (Razorpay total_count)
+          <input type="number" min={1} step={1} value={f.billing_cycles} onChange={(e) => setF({ ...f, billing_cycles: e.target.value })} />
         </label>
       </div>
       <label>

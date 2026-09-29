@@ -49,6 +49,7 @@ export default function Login() {
         <button type="submit" disabled={busy}>
           {busy ? "Logging in…" : "Log in"}
         </button>
+        <p className="muted small"><Link to="/forgot-password">Forgot password?</Link></p>
         <p className="muted small">
           No account yet? <Link to="/signup">Create one</Link>
         </p>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, type PublicPlan } from "../api";
+import { api, wsApi, type PublicPlan, type Rec } from "../api";
+import { errText } from "../PageBits";
 import { useAuth } from "../AuthContext";
 
 function periodLabel(p: PublicPlan["billing_period"]): string {
@@ -14,13 +15,52 @@ function limitLabel(l: PublicPlan["limits"][number]): string {
 }
 
 export default function Pricing() {
-  const { user, workspace, isAdmin, logout } = useAuth();
+  const { user, workspace, isAdmin, logout, refresh } = useAuth();
+  const [status, setStatus] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const [plans, setPlans] = useState<PublicPlan[] | null>(null);
   const [error, setError] = useState(false);
 
   useEffect(() => {
     api.plans().then((r) => setPlans(r.plans)).catch(() => setError(true));
   }, []);
+
+  const subscribe = async (plan: PublicPlan) => {
+    if (!workspace) return;
+    setBusy(true);
+    setStatus(null);
+    try {
+      const co = await wsApi.post<Rec>(workspace.id, "billing/checkout", { plan_id: plan.id });
+      await loadRazorpay();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const Rzp = (window as any).Razorpay;
+      const rz = new Rzp({
+        key: co.key_id,
+        subscription_id: co.subscription_id,
+        name: "LeadOutreach",
+        description: plan.name,
+        handler: async (resp: Rec) => {
+          try {
+            await wsApi.post(workspace.id, "billing/confirm", { payment_id: resp.razorpay_payment_id, subscription_id: resp.razorpay_subscription_id, signature: resp.razorpay_signature });
+            setStatus("Payment received. Activating your plan…");
+            // Activation only happens via Razorpay's server-to-server webhook; poll until it lands.
+            for (let i = 0; i < 20; i++) {
+              await new Promise((r) => setTimeout(r, 2000));
+              await refresh();
+              const me = await api.me();
+              if (me.workspaces[0]?.subscribed) { window.location.href = "/dashboard"; return; }
+            }
+            setStatus("Payment received, but activation is taking longer than usual. It will apply automatically — refresh in a minute.");
+          } catch (e) { setStatus(errText(e)); }
+        },
+        modal: { ondismiss: () => setBusy(false) },
+      });
+      rz.open();
+    } catch (e) {
+      setStatus(errText(e));
+      setBusy(false);
+    }
+  };
 
   const needsPlan = !!user && !!workspace && !workspace.subscribed && !isAdmin;
 
@@ -48,10 +88,11 @@ export default function Pricing() {
         <h1>Pricing</h1>
         {needsPlan && (
           <p className="pricing-notice">
-            Your workspace doesn't have an active plan yet, so the app is locked. Online checkout isn't enabled yet —
-            once a plan is assigned to your workspace, you'll get straight into the app.
+            Your workspace doesn't have an active plan yet. Pick a plan below to unlock the app. If a plan shows checkout
+            as unavailable, online payment isn't enabled for it yet — an admin can assign it to your workspace.
           </p>
         )}
+        {status && <p className="pricing-notice">{status}</p>}
         {error && <p className="error">Couldn't load plans. Please refresh.</p>}
         {!plans && !error && <p className="muted">Loading plans…</p>}
         {plans && plans.length === 0 && (
@@ -88,7 +129,11 @@ export default function Pricing() {
                 {!user ? (
                   <Link to="/signup" className="cta plan-cta">Get started</Link>
                 ) : needsPlan ? (
-                  <button className="plan-cta" disabled title="Checkout isn't enabled yet">Checkout not available yet</button>
+                  p.checkout_ready ? (
+                    <button className="plan-cta" disabled={busy} onClick={() => subscribe(p)}>{busy ? "Working…" : "Subscribe"}</button>
+                  ) : (
+                    <button className="plan-cta" disabled title="Not available for online checkout yet">Checkout not available yet</button>
+                  )
                 ) : (
                   <Link to="/dashboard" className="cta plan-cta">Open app</Link>
                 )}
@@ -99,4 +144,16 @@ export default function Pricing() {
       </main>
     </div>
   );
+}
+
+function loadRazorpay(): Promise<void> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  if ((window as any).Razorpay) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const el = document.createElement("script");
+    el.src = "https://checkout.razorpay.com/v1/checkout.js";
+    el.onload = () => resolve();
+    el.onerror = () => reject(new Error("Couldn't load the payment window"));
+    document.body.appendChild(el);
+  });
 }

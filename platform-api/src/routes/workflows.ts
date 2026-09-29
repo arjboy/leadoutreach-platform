@@ -67,7 +67,7 @@ workflows.post("/generate", async (c) => {
   if (!r.ok) {
     const def = await c.env.DB.prepare(`SELECT 1 AS x FROM usage_metrics WHERE key = 'ai_requests' AND active = 1`).first();
     if (def) await recordUsage(c.env, ws, "ai_requests", -1);
-    return json({ error: r.error, code: "provider_error" }, 502);
+    return json({ error: r.error, code: "provider_error" }, r.status === 401 || r.status === 403 ? 400 : 502);
   }
   const m = r.text.match(/\{[\s\S]*\}/);
   let graph: unknown = null;

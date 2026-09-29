@@ -13,36 +13,38 @@ interface NavGroup {
 }
 
 const NAV: NavGroup[] = [
-  { items: [{ icon: "⌂", label: "Overview", path: "/dashboard" }, { icon: "✦", label: "AI Assistant" }] },
+  { items: [{ icon: "⌂", label: "Overview", path: "/dashboard" }, { icon: "✦", label: "AI Assistant", path: "/assistant" }] },
   {
     label: "Lead generation",
     items: [
       { icon: "⌕", label: "Leads", path: "/leads" },
-      { icon: "◎", label: "CRM" },
-      { icon: "↗", label: "Outreach" },
+      { icon: "◎", label: "CRM", path: "/crm" },
+      { icon: "↗", label: "Outreach", path: "/outreach" },
+      { icon: "⇉", label: "Workflows", path: "/workflows" },
     ],
   },
   {
     label: "Marketing",
     items: [
-      { icon: "◈", label: "Campaigns" },
-      { icon: "◉", label: "Ads" },
-      { icon: "◇", label: "Social" },
-      { icon: "✎", label: "Content" },
+      { icon: "◈", label: "Campaigns", path: "/campaigns" },
+      { icon: "◉", label: "Ads", path: "/ads" },
+      { icon: "◇", label: "Social", path: "/social" },
+      { icon: "✎", label: "Content", path: "/content" },
+      { icon: "▤", label: "Media", path: "/media" },
     ],
   },
   {
     label: "Insights",
     items: [
-      { icon: "◫", label: "Analytics" },
-      { icon: "◎", label: "Attribution" },
+      { icon: "◫", label: "Analytics", path: "/analytics" },
+      { icon: "◎", label: "Attribution", path: "/attribution" },
     ],
   },
   {
     items: [
-      { icon: "▣", label: "Desktop App" },
-      { icon: "⚡", label: "Integrations" },
-      { icon: "⚙", label: "Settings" },
+      { icon: "▣", label: "Desktop App", path: "/desktop" },
+      { icon: "⚡", label: "Integrations", path: "/integrations" },
+      { icon: "⚙", label: "Settings", path: "/settings" },
     ],
   },
 ];
@@ -55,7 +57,7 @@ function initials(name: string, email: string): string {
 }
 
 export default function AppShell({ children }: { children: ReactNode }) {
-  const { user, isAdmin } = useAuth();
+  const { user, isAdmin, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -69,7 +71,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
           <div className="nav-group" key={gi}>
             {group.label && <div className="nav-group-label">{group.label}</div>}
             {group.items.map((item) => {
-              const active = item.path && location.pathname === item.path;
+              const active = item.path && (location.pathname === item.path || location.pathname.startsWith(item.path + "/"));
               return (
                 <div
                   key={item.label}
@@ -93,6 +95,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
         )}
         <div className="sidebar-footer">
           <span className="faint small">{user?.email}</span>
+          <a href="#logout" className="small faint" onClick={(e) => { e.preventDefault(); logout().then(() => navigate("/login")); }}>Log out</a>
           <span className="avatar">{user ? initials(user.name, user.email) : ""}</span>
         </div>
       </aside>

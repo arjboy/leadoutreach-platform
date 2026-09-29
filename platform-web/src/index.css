@@ -510,3 +510,35 @@ a:focus-visible, input:focus-visible { outline: 2px solid var(--gold); outline-o
 .admin-detail { max-width: 360px; word-break: break-all; }
 .nav-item { text-decoration: none; }
 code { font-size: 0.85em; color: var(--text-soft); }
+
+/* ---- app pages (functional, unstyled-ish; visual design comes later) ---- */
+.notice-left { text-align: left; margin: 0 0 20px; max-width: none; }
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 20px; }
+.tab { background: none; color: var(--text-soft); border: 1px solid var(--line); font-weight: 500; }
+.tab.on { border-color: var(--gold); color: var(--gold); background: var(--gold-soft); }
+.check-row { display: flex; align-items: center; gap: 10px; text-transform: capitalize; }
+.chat { display: flex; flex-direction: column; gap: 10px; min-height: 240px; max-height: 55vh; overflow-y: auto; padding: 4px 0 16px; }
+.chat-msg { max-width: 80%; padding: 10px 14px; border-radius: var(--radius); white-space: pre-wrap; border: 1px solid var(--line); background: var(--surface); }
+.chat-msg.user { align-self: flex-end; background: var(--gold-soft); border-color: var(--gold); }
+.seq-card { border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 12px; background: var(--surface); }
+.seq-head { display: flex; justify-content: space-between; padding: 14px 18px; cursor: pointer; }
+.seq-body { padding: 0 18px 18px; display: flex; flex-direction: column; gap: 12px; }
+.step-row { display: grid; gap: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+.step-row label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: var(--text-soft); }
+.step-row input, .step-row textarea, .admin-form textarea { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--ink); color: var(--text); font: inherit; }
+.lead-pick { display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto; }
+.kanban { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 12px; }
+.kanban-col { min-width: 210px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.kanban-head { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-soft); }
+.kanban-card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--ink); display: flex; flex-direction: column; gap: 6px; }
+.kanban-card select { font-size: 0.8rem; }
+.bars { display: flex; flex-direction: column; gap: 6px; }
+.bar-row { display: grid; grid-template-columns: 140px 1fr 50px; gap: 10px; align-items: center; }
+.bar-label { font-size: 0.85rem; color: var(--text-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar { height: 10px; background: var(--gold); border-radius: 3px; display: block; min-width: 2px; }
+.flow-wrap { height: 460px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.flow-node { min-width: 150px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--ink); color: var(--text); font-size: 0.8rem; }
+.flow-node.sel { border-color: var(--gold); }
+.flow-node-title { font-weight: 600; }
+.flow-node-sub { color: var(--text-soft); min-height: 1em; }
+.flow-cond { display: flex; justify-content: space-around; font-size: 0.7rem; color: var(--text-faint); margin-top: 6px; }

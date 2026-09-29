@@ -3,6 +3,8 @@ import { NavLink, useNavigate } from "react-router-dom";
 import { ApiError } from "./api";
 
 const ITEMS = [
+  { to: "/admin/overview", label: "Overview" },
+  { to: "/admin/users", label: "Users" },
   { to: "/admin/plans", label: "Plans" },
   { to: "/admin/features", label: "Features" },
   { to: "/admin/usage-metrics", label: "Usage metrics" },

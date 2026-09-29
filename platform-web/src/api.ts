@@ -10,7 +10,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_URL}${path}`, {
     ...init,
     credentials: "include",
@@ -202,6 +202,7 @@ export interface PublicPlan {
   price_display: string | null;
   billing_period: "month" | "year" | "lifetime" | "custom";
   trial_days: number;
+  checkout_ready?: boolean;
   features: Array<{ key: string; title: string; description: string }>;
   limits: Array<{ key: string; title: string; unit: string; reset_period: "day" | "month" | "never"; limit_value: number | null }>;
 }
@@ -212,12 +213,13 @@ export interface AdminMetric { key: string; title: string; unit: string; reset_p
 export interface AdminPlan {
   id: string; name: string; description: string; price_display: string | null;
   billing_period: "month" | "year" | "lifetime" | "custom"; trial_days: number; visible: boolean; active: boolean;
+  razorpay_plan_id: string | null; billing_cycles: number | null;
   created_at: string; updated_at: string;
 }
 export interface AdminPlanDetail { plan: AdminPlan; features: Record<string, boolean>; limits: Record<string, number | null> }
 export interface AdminPlanInput {
   name?: string; description?: string; price_display?: string | null; billing_period?: AdminPlan["billing_period"];
-  trial_days?: number; visible?: boolean; active?: boolean;
+  trial_days?: number; visible?: boolean; active?: boolean; razorpay_plan_id?: string | null; billing_cycles?: number | null;
 }
 export const SUB_STATUSES = ["none", "trial", "active", "past_due", "cancelled", "expired"] as const;
 export interface AdminWorkspaceRow { id: string; name: string; owner_user_id: string; created_at: string; plan_id: string | null; status: string | null }
@@ -267,6 +269,9 @@ export const adminApi = {
   setLimitOverride: (id: string, key: string, limit: number | null, note = "") => put(`/api/admin/workspaces/${id}/overrides/limits/${key}`, { limit, note }),
   clearLimitOverride: (id: string, key: string) => del(`/api/admin/workspaces/${id}/overrides/limits/${key}`),
 
+  overview: () => request<Rec>("/api/admin/overview"),
+  users: (q = "", offset = 0, limit = 50) => request<Rec>(`/api/admin/users?limit=${limit}&offset=${offset}${q ? `&q=${encodeURIComponent(q)}` : ""}`),
+  setUserRole: (id: string, role: string) => put(`/api/admin/users/${id}/role`, { role }),
   audit: (offset = 0, limit = 50) => request<{ audit: AuditEntry[]; total: number }>(`/api/admin/audit?limit=${limit}&offset=${offset}`),
 };
 
@@ -342,4 +347,23 @@ export const api = {
         offset: params.offset,
       })}`,
     ),
+};
+
+// ---- generic workspace-scoped helpers (used by the simpler pages) ----
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type Rec = Record<string, any>;
+const wsPath = (ws: string, p: string) => `/api/workspaces/${ws}/${p}`;
+export const wsApi = {
+  get: <T = Rec,>(ws: string, p: string) => request<T>(wsPath(ws, p)),
+  post: <T = Rec,>(ws: string, p: string, data: unknown = {}) => request<T>(wsPath(ws, p), { method: "POST", body: JSON.stringify(data) }),
+  put: <T = Rec,>(ws: string, p: string, data: unknown = {}) => request<T>(wsPath(ws, p), { method: "PUT", body: JSON.stringify(data) }),
+  del: <T = Rec,>(ws: string, p: string) => request<T>(wsPath(ws, p), { method: "DELETE" }),
+};
+export const authApi = {
+  forgot: (email: string) => request<Rec>("/api/auth/forgot-password", { method: "POST", body: JSON.stringify({ email }) }),
+  reset: (token: string, newPassword: string) => request<Rec>("/api/auth/reset-password", { method: "POST", body: JSON.stringify({ token, newPassword }) }),
+  verifyConfirm: (token: string) => request<Rec>("/api/auth/verify-email/confirm", { method: "POST", body: JSON.stringify({ token }) }),
+  verifyRequest: () => request<Rec>("/api/auth/verify-email/request", { method: "POST" }),
+  updateAccount: (name: string) => request<Rec>("/api/auth/account", { method: "PUT", body: JSON.stringify({ name }) }),
+  changePassword: (currentPassword: string, newPassword: string) => request<Rec>("/api/auth/change-password", { method: "POST", body: JSON.stringify({ currentPassword, newPassword }) }),
 };
