@@ -44,16 +44,53 @@ async function readJsonBody(req: Request): Promise<Record<string, unknown> | nul
   }
 }
 
-async function workspacesForUser(env: Env, userId: string): Promise<Array<{ id: string; name: string }>> {
+export interface WorkspaceSummary {
+  id: string;
+  name: string;
+  role: string;
+  onboardingCompleted: boolean;
+  subscription: { status: string; planId: string | null };
+  /** true only for trial/active -- the single signal the frontend gates the app on. */
+  subscribed: boolean;
+}
+
+async function workspacesForUser(env: Env, userId: string): Promise<WorkspaceSummary[]> {
   const rows = await env.DB.prepare(
-    `SELECT w.id AS id, w.name AS name
-     FROM workspaces w JOIN workspace_members m ON m.workspace_id = w.id
+    `SELECT w.id AS id, w.name AS name, m.role AS role,
+            p.onboarding_completed_at AS onboarding_completed_at,
+            s.status AS sub_status, s.plan_id AS sub_plan_id
+     FROM workspaces w
+     JOIN workspace_members m ON m.workspace_id = w.id
+     LEFT JOIN workspace_profiles p ON p.workspace_id = w.id
+     LEFT JOIN workspace_subscriptions s ON s.workspace_id = w.id
      WHERE m.user_id = ?1
      ORDER BY w.created_at ASC`,
   )
     .bind(userId)
-    .all<{ id: string; name: string }>();
-  return rows.results ?? [];
+    .all<{
+      id: string;
+      name: string;
+      role: string;
+      onboarding_completed_at: string | null;
+      sub_status: string | null;
+      sub_plan_id: string | null;
+    }>();
+  return (rows.results ?? []).map((r) => {
+    const status = r.sub_status ?? "none";
+    return {
+      id: r.id,
+      name: r.name,
+      role: r.role,
+      onboardingCompleted: !!r.onboarding_completed_at,
+      subscription: { status, planId: r.sub_plan_id },
+      subscribed: status === "trial" || status === "active",
+    };
+  });
+}
+
+async function userRole(env: Env, userId: string): Promise<string> {
+  const row = await env.DB.prepare(`SELECT role FROM users WHERE id = ?1`).bind(userId).first<{ role: string }>();
+  return row?.role ?? "user";
 }
 
 function setSessionCookie(c: import("hono").Context<{ Bindings: Env }>, token: string, expiresAt: string) {
@@ -117,7 +154,7 @@ auth.post("/signup", async (c) => {
 
   return json(
     {
-      user: { id: userId, email: emailRaw, name, emailVerified: false },
+      user: { id: userId, email: emailRaw, name, emailVerified: false, role: "user" },
       workspace: { id: wsId, name: wsName },
     },
     201,
@@ -171,7 +208,13 @@ auth.post("/login", async (c) => {
   const workspaces = await workspacesForUser(env, userRow.id);
 
   return json({
-    user: { id: userRow.id, email: userRow.email, name: userRow.name, emailVerified: !!userRow.email_verified },
+    user: {
+      id: userRow.id,
+      email: userRow.email,
+      name: userRow.name,
+      emailVerified: !!userRow.email_verified,
+      role: await userRole(env, userRow.id),
+    },
     workspaces,
   });
 });
@@ -188,7 +231,7 @@ auth.get("/me", async (c) => {
   const result = await getSessionUser(c.env, c.req.raw);
   if (!result) return json({ error: "Not authenticated" }, 401);
   const workspaces = await workspacesForUser(c.env, result.user.id);
-  return json({ user: result.user, workspaces });
+  return json({ user: { ...result.user, role: await userRole(c.env, result.user.id) }, workspaces });
 });
 
 // POST /api/auth/verify-email/request -- requires a session.

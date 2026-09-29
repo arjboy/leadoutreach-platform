@@ -3,6 +3,8 @@ import { cors } from "hono/cors";
 import admin from "./routes/admin";
 import auth from "./routes/auth";
 import { leads, tasksRouter } from "./routes/leads";
+import onboarding from "./routes/onboarding";
+import plans from "./routes/plans";
 import type { Env } from "./types";
 import { json } from "./util";
 
@@ -22,6 +24,8 @@ app.use(
 
 app.route("/api/auth", auth);
 app.route("/api/admin", admin);
+app.route("/api/plans", plans);
+app.route("/api/workspaces/:workspaceId/onboarding", onboarding);
 app.route("/api/workspaces/:workspaceId/leads", leads);
 app.route("/api/workspaces/:workspaceId/tasks", tasksRouter);
 
