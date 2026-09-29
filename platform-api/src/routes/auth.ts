@@ -373,4 +373,39 @@ auth.post("/reset-password", async (c) => {
   return json({ ok: true });
 });
 
+// PUT /api/auth/account { name }
+auth.put("/account", async (c) => {
+  const result = await getSessionUser(c.env, c.req.raw);
+  if (!result) return json({ error: "Not authenticated" }, 401);
+  const body = await readJsonBody(c.req.raw);
+  const name = typeof body?.name === "string" ? body.name.trim().slice(0, 120) : null;
+  if (name === null) return json({ error: "name is required" }, 400);
+  await c.env.DB.prepare(`UPDATE users SET name = ?2, updated_at = ?3 WHERE id = ?1`).bind(result.user.id, name, new Date().toISOString()).run();
+  return json({ user: { ...result.user, name, role: await userRole(c.env, result.user.id) } });
+});
+
+// POST /api/auth/change-password { currentPassword, newPassword } -- other sessions are signed out; this one continues.
+auth.post("/change-password", async (c) => {
+  const env = c.env;
+  const result = await getSessionUser(env, c.req.raw);
+  if (!result) return json({ error: "Not authenticated" }, 401);
+  const ih = await ipHash(c.req.raw);
+  const wait = await hit(env, "chpw:" + result.user.id, 3600, 10);
+  if (wait) return json({ error: "Too many attempts. Please try again later." }, 429, { "retry-after": String(wait) });
+  const body = await readJsonBody(c.req.raw);
+  const current = typeof body?.currentPassword === "string" ? body.currentPassword : "";
+  const next = typeof body?.newPassword === "string" ? body.newPassword : "";
+  if (next.length < MIN_PASSWORD_LEN) return json({ error: `Password must be at least ${MIN_PASSWORD_LEN} characters` }, 400);
+  const row = await env.DB.prepare(`SELECT password_hash FROM users WHERE id = ?1`).bind(result.user.id).first<{ password_hash: string }>();
+  if (!row || !(await verifyPassword(current, row.password_hash))) return json({ error: "Current password is incorrect" }, 400);
+  await env.DB.prepare(`UPDATE users SET password_hash = ?2, updated_at = ?3 WHERE id = ?1`)
+    .bind(result.user.id, await hashPassword(next), new Date().toISOString())
+    .run();
+  await destroyAllSessionsForUser(env, result.user.id);
+  const { token, expiresAt } = await createSession(env, result.user.id, c.req.raw);
+  setSessionCookie(c, token, expiresAt);
+  void ih;
+  return json({ ok: true });
+});
+
 export default auth;

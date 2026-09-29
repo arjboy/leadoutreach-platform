@@ -56,13 +56,15 @@ export { extractCookie };
 
 export async function resetDb() {
   const tables = [
+    "workflow_runs", "workflows", "campaigns", "outreach_messages", "sequence_enrollments", "sequence_steps", "sequences",
+    "ad_drafts", "social_posts", "media_assets", "content_items", "ai_messages", "ai_keys", "workspace_settings",
     "workspace_profiles",
     // Phase 12 CRM tables first -- carry FKs into workspaces/users.
     "lead_tasks",
     "lead_activity",
     "leads",
     // Phase 6 entitlements tables first -- several carry FKs into workspaces/plans/features/usage_metrics.
-    "usage_events",
+    "billing_events", "usage_events",
     "admin_audit",
     "workspace_feature_overrides",
     "workspace_limit_overrides",

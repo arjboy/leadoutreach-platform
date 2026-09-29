@@ -142,3 +142,31 @@ export async function checkAndRecordUsage(
   await recordUsage(env, workspaceId, metricKey, amount);
   return { ok: true };
 }
+
+/**
+ * Soft feature gate. An admin-defined feature is enforced through resolveEntitlements (override > plan >
+ * absent = locked). A feature key the admin hasn't defined at all is treated as UNCONFIGURED and allowed --
+ * nothing here decides on the business's behalf what is paid-only; defining the key in the admin panel is
+ * what turns enforcement on.
+ */
+export async function featureAllowed(env: Env, workspaceId: string, featureKey: string): Promise<boolean> {
+  const def = await env.DB.prepare(`SELECT active FROM features WHERE key = ?1`).bind(featureKey).first<{ active: number }>();
+  if (!def || !def.active) return true;
+  const ent = await resolveEntitlements(env, workspaceId);
+  return ent.features[featureKey] === true;
+}
+
+/**
+ * Soft usage meter. A metric the admin hasn't defined is unconfigured: allowed and not recorded. A defined
+ * metric goes through checkAndRecordUsage (absent limit = not entitled, null = unlimited, N = capped).
+ */
+export async function meterIfConfigured(
+  env: Env,
+  workspaceId: string,
+  metricKey: string,
+  amount = 1,
+): Promise<{ ok: boolean; reason?: "not_entitled" | "limit_reached" }> {
+  const def = await env.DB.prepare(`SELECT active FROM usage_metrics WHERE key = ?1`).bind(metricKey).first<{ active: number }>();
+  if (!def || !def.active) return { ok: true };
+  return checkAndRecordUsage(env, workspaceId, metricKey, amount);
+}

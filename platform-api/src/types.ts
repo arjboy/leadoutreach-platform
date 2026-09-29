@@ -10,4 +10,10 @@ export interface Env {
   // One-time bootstrap secret for promoting the very first admin (see src/rbac.ts). Empty string in
   // committed config on purpose -- set the real value only via `wrangler secret put` / .dev.vars, never here.
   BOOTSTRAP_ADMIN_TOKEN?: string;
+  // Secret used to encrypt users' BYOK provider keys at rest. Unset => storing keys is refused (never plaintext).
+  KEY_ENCRYPTION_SECRET?: string;
+  // Razorpay. Unset => checkout returns "not configured" and nothing can charge.
+  RAZORPAY_KEY_ID?: string;
+  RAZORPAY_KEY_SECRET?: string;
+  RAZORPAY_WEBHOOK_SECRET?: string;
 }

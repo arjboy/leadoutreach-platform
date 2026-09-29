@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { Env } from "../types";
 import { json, newId } from "../util";
+import { fireLeadCreated } from "../workflow";
 import { requireWorkspaceMember } from "../workspace";
 import type { WorkspaceContext } from "../workspace";
 
@@ -265,6 +266,7 @@ leads.post("/", async (c) => {
     .bind(id, workspaceId, ws.user.id, now)
     .run();
 
+  await fireLeadCreated(env, workspaceId, id, ws.user.id);
   const lead = await env.DB.prepare(`SELECT * FROM leads WHERE id = ?1`).bind(id).first();
   return json(lead, 201);
 });

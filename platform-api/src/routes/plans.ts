@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { Env } from "../types";
+import { razorpayConfigured } from "../razorpay";
 import { json } from "../util";
 
 const plans = new Hono<{ Bindings: Env }>();
@@ -13,7 +14,7 @@ const plans = new Hono<{ Bindings: Env }>();
 plans.get("/", async (c) => {
   const env = c.env;
   const planRows = await env.DB.prepare(
-    `SELECT id, name, description, price_display, billing_period, trial_days
+    `SELECT id, name, description, price_display, billing_period, trial_days, razorpay_plan_id, billing_cycles
      FROM plans WHERE visible = 1 AND active = 1 ORDER BY created_at ASC`,
   ).all<{
     id: string;
@@ -22,6 +23,8 @@ plans.get("/", async (c) => {
     price_display: string | null;
     billing_period: string;
     trial_days: number;
+    razorpay_plan_id: string | null;
+    billing_cycles: number | null;
   }>();
 
   const featureRows = await env.DB.prepare(
@@ -44,6 +47,7 @@ plans.get("/", async (c) => {
     price_display: p.price_display,
     billing_period: p.billing_period,
     trial_days: p.trial_days,
+    checkout_ready: razorpayConfigured(env) && !!p.razorpay_plan_id && !!p.billing_cycles,
     features: (featureRows.results ?? [])
       .filter((f) => f.plan_id === p.id)
       .map(({ key, title, description }) => ({ key, title, description })),

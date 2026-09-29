@@ -260,6 +260,8 @@ function planOut(p: {
   trial_days: number;
   visible: number;
   active: number;
+  razorpay_plan_id?: string | null;
+  billing_cycles?: number | null;
   created_at: string;
   updated_at: string;
 }) {
@@ -272,6 +274,8 @@ function planOut(p: {
     trial_days: p.trial_days,
     visible: !!p.visible,
     active: !!p.active,
+    razorpay_plan_id: p.razorpay_plan_id ?? null,
+    billing_cycles: p.billing_cycles ?? null,
     created_at: p.created_at,
     updated_at: p.updated_at,
   };
@@ -279,7 +283,7 @@ function planOut(p: {
 
 admin.get("/plans", async (c) => {
   const rows = await c.env.DB.prepare(
-    `SELECT id, name, description, price_display, billing_period, trial_days, visible, active, created_at, updated_at
+    `SELECT id, name, description, price_display, billing_period, trial_days, visible, active, razorpay_plan_id, billing_cycles, created_at, updated_at
      FROM plans ORDER BY created_at ASC`,
   ).all();
   return json({ plans: (rows.results ?? []).map((r: any) => planOut(r)) });
@@ -293,7 +297,7 @@ admin.get("/plans/:id", async (c) => {
   if (!PLAN_ID_RE.test(id)) return json({ error: "Invalid plan id" }, 400);
 
   const plan = await env.DB.prepare(
-    `SELECT id, name, description, price_display, billing_period, trial_days, visible, active, created_at, updated_at
+    `SELECT id, name, description, price_display, billing_period, trial_days, visible, active, razorpay_plan_id, billing_cycles, created_at, updated_at
      FROM plans WHERE id = ?1`,
   )
     .bind(id)
@@ -391,7 +395,7 @@ admin.put("/plans/:id", async (c) => {
   if (!PLAN_ID_RE.test(id)) return json({ error: "Invalid plan id" }, 400);
 
   const row = await env.DB.prepare(
-    `SELECT id, name, description, price_display, billing_period, trial_days, visible, active, created_at FROM plans WHERE id = ?1`,
+    `SELECT id, name, description, price_display, billing_period, trial_days, visible, active, razorpay_plan_id, billing_cycles, created_at FROM plans WHERE id = ?1`,
   )
     .bind(id)
     .first<{
@@ -452,7 +456,22 @@ admin.put("/plans/:id", async (c) => {
     active = body.active ? 1 : 0;
   }
 
+  let rzpPlan: string | null | undefined;
+  if ("razorpay_plan_id" in body) {
+    const v = body.razorpay_plan_id;
+    if (v !== null && v !== "" && (typeof v !== "string" || !/^plan_[A-Za-z0-9]{6,40}$/.test(v))) return json({ error: "razorpay_plan_id must look like plan_XXXXXXXX (from your Razorpay dashboard), or empty" }, 400);
+    rzpPlan = v ? (v as string) : null;
+  }
+  let cycles: number | null | undefined;
+  if ("billing_cycles" in body) {
+    const v = body.billing_cycles;
+    if (v !== null && (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > 1200)) return json({ error: "billing_cycles must be a positive integer or null" }, 400);
+    cycles = v as number | null;
+  }
+
   const now = new Date().toISOString();
+  if (rzpPlan !== undefined) await env.DB.prepare(`UPDATE plans SET razorpay_plan_id = ?2 WHERE id = ?1`).bind(id, rzpPlan).run();
+  if (cycles !== undefined) await env.DB.prepare(`UPDATE plans SET billing_cycles = ?2 WHERE id = ?1`).bind(id, cycles).run();
   await env.DB.prepare(
     `UPDATE plans SET name = ?2, description = ?3, price_display = ?4, billing_period = ?5, trial_days = ?6,
        visible = ?7, active = ?8, updated_at = ?9 WHERE id = ?1`,
@@ -471,6 +490,8 @@ admin.put("/plans/:id", async (c) => {
       trial_days: trialDays,
       visible,
       active,
+      razorpay_plan_id: rzpPlan === undefined ? (row as any).razorpay_plan_id : rzpPlan,
+      billing_cycles: cycles === undefined ? (row as any).billing_cycles : cycles,
       created_at: row.created_at,
       updated_at: now,
     }),
@@ -772,6 +793,50 @@ admin.delete("/workspaces/:id/overrides/limits/:metricKey", async (c) => {
     .run();
   await auditLog(env, ctx.user.id, "workspace.limit_override.unset", `${id}:${metricKey}`, {});
   return json({ ok: true });
+});
+
+// -------------------------------------------------------------------------------------------------
+// Overview + users
+// -------------------------------------------------------------------------------------------------
+
+admin.get("/overview", async (c) => {
+  const db = c.env.DB;
+  const one = async (sql: string) => (await db.prepare(sql).first<{ c: number }>())?.c ?? 0;
+  const byStatus = await db.prepare(`SELECT COALESCE(s.status, 'none') AS status, COUNT(*) AS count FROM workspaces w LEFT JOIN workspace_subscriptions s ON s.workspace_id = w.id GROUP BY COALESCE(s.status, 'none')`).all();
+  return json({
+    users: await one(`SELECT COUNT(*) AS c FROM users`),
+    admins: await one(`SELECT COUNT(*) AS c FROM users WHERE role != 'user'`),
+    workspaces: await one(`SELECT COUNT(*) AS c FROM workspaces`),
+    onboarded_workspaces: await one(`SELECT COUNT(*) AS c FROM workspace_profiles WHERE onboarding_completed_at IS NOT NULL`),
+    leads: await one(`SELECT COUNT(*) AS c FROM leads`),
+    plans: await one(`SELECT COUNT(*) AS c FROM plans`),
+    workspaces_by_subscription_status: byStatus.results ?? [],
+  });
+});
+
+admin.get("/users", async (c) => {
+  const { limit, offset } = pagination(c);
+  const q = (c.req.query("q") ?? "").trim().toLowerCase();
+  const where = q ? `WHERE email_norm LIKE ?3 OR lower(name) LIKE ?3` : "";
+  const binds = q ? [limit, offset, `%${q}%`] : [limit, offset];
+  const rows = await c.env.DB.prepare(`SELECT id, email, name, role, email_verified, created_at FROM users ${where} ORDER BY created_at DESC LIMIT ?1 OFFSET ?2`).bind(...binds).all();
+  const total = await c.env.DB.prepare(`SELECT COUNT(*) AS c FROM users ${q ? "WHERE email_norm LIKE ?1 OR lower(name) LIKE ?1" : ""}`).bind(...(q ? [`%${q}%`] : [])).first<{ c: number }>();
+  return json({ users: rows.results ?? [], total: total?.c ?? 0, limit, offset });
+});
+
+// Only a super_admin can grant/revoke admin rights, and never on themselves.
+admin.put("/users/:id/role", async (c) => {
+  const ctx = c.get("admin");
+  if (ctx.user.role !== "super_admin") return json({ error: "Only a super admin can change roles" }, 403);
+  const id = c.req.param("id");
+  if (id === ctx.user.id) return json({ error: "You can't change your own role" }, 400);
+  const body = await readJson(c.req.raw);
+  const role = typeof body?.role === "string" ? body.role : "";
+  if (!["user", "admin", "super_admin"].includes(role)) return json({ error: "role must be user, admin or super_admin" }, 400);
+  const res = await c.env.DB.prepare(`UPDATE users SET role = ?2, updated_at = ?3 WHERE id = ?1`).bind(id, role, new Date().toISOString()).run();
+  if (!res.meta.changes) return json({ error: "User not found" }, 404);
+  await auditLog(c.env, ctx.user.id, "user.role.set", id, { role });
+  return json({ id, role });
 });
 
 // -------------------------------------------------------------------------------------------------
