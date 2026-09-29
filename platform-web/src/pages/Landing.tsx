@@ -22,15 +22,17 @@ function TiltFrame() {
       // -1..1 across the whole viewport, so the tilt follows the cursor anywhere on the page
       tx = (e.clientX / window.innerWidth - 0.5) * 2;
       ty = (e.clientY / window.innerHeight - 0.5) * 2;
+      if (!raf) raf = requestAnimationFrame(tick);
     };
-    const leave = () => { tx = 0; ty = 0; };
+    const leave = () => { tx = 0; ty = 0; if (!raf) raf = requestAnimationFrame(tick); };
     const tick = () => {
       x += (tx - x) * 0.08;
       y += (ty - y) * 0.08;
       c.style.transform = `perspective(1400px) rotateY(${x * 9}deg) rotateX(${-y * 6 + 4}deg) translate3d(${x * -10}px, ${y * -6}px, 0)`;
       el.style.setProperty("--gx", `${50 + x * 25}%`);
       el.style.setProperty("--gy", `${50 + y * 25}%`);
-      if (active) raf = requestAnimationFrame(tick);
+      // stop once settled; the next pointermove restarts the loop
+      if (active && (Math.abs(tx - x) > 0.001 || Math.abs(ty - y) > 0.001)) raf = requestAnimationFrame(tick); else raf = 0;
     };
     window.addEventListener("pointermove", move);
     document.documentElement.addEventListener("pointerleave", leave);

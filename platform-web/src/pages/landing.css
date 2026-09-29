@@ -119,12 +119,12 @@
 }
 html { scroll-behavior: smooth; }
 
-.lp-tilt { position: relative; max-width: 1000px; margin: 56px auto 12px; --gx: 50%; --gy: 50%; }
+.lp-tilt { position: relative; animation: lp-float 7s ease-in-out infinite; will-change: transform; max-width: 1000px; margin: 56px auto 12px; --gx: 50%; --gy: 50%; }
 .lp-tilt-glow { position: absolute; inset: -8% -6%; background: radial-gradient(420px 260px at var(--gx) var(--gy), rgba(139,108,255,.32), transparent 70%), radial-gradient(360px 220px at calc(100% - var(--gx)) calc(100% - var(--gy)), rgba(232,163,61,.2), transparent 70%); filter: blur(28px); pointer-events: none; }
-.lp-tilt-card { position: relative; border-radius: 16px; overflow: hidden; border: 1px solid #2c3350; box-shadow: 0 50px 100px rgba(0,0,0,.6), 0 0 0 1px rgba(255,255,255,.03) inset; transform: perspective(1400px) rotateX(4deg); transform-style: preserve-3d; will-change: transform; animation: lp-float 7s ease-in-out infinite; background: #08090b; }
+.lp-tilt-card { position: relative; border-radius: 16px; overflow: hidden; border: 1px solid #2c3350; box-shadow: 0 50px 100px rgba(0,0,0,.6), 0 0 0 1px rgba(255,255,255,.03) inset; transform: perspective(1400px) rotateX(4deg); transform-style: preserve-3d; will-change: transform; background: #08090b; backface-visibility: hidden; }
 .lp-tilt-card img { display: block; width: 100%; height: auto; }
-@keyframes lp-float { 0%, 100% { margin-top: 0; } 50% { margin-top: -10px; } }
-@media (prefers-reduced-motion: reduce) { .lp-tilt-card { animation: none; } }
+@keyframes lp-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-10px); } }
+@media (prefers-reduced-motion: reduce) { .lp-tilt { animation: none; } }
 
 @media (max-width: 600px) {
   .lp-nav { padding: 12px 16px; gap: 10px; }
