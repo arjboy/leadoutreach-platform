@@ -265,6 +265,47 @@ describe("entitlement edits", () => {
     expect((await admin("POST", `/plans/${p.body.id}/apply`, { confirm: true })).body.updated).toBe(3);
     expect((await admin("GET", `/licenses/${ids[1]}`)).body.license.entitlements.limits).toMatchObject({ projects: 9, leads_per_day: null });
   });
+
+  it("editing a plan alone does not push a live refresh, but Apply to keys pushes one to every connected key (owner-reported bug repro)", async () => {
+    // Reproduces the "set leads/day to 5 in the dashboard and the app kept going" report: editing the PLAN
+    // must be a silent no-op for already-activated keys (no live push, entitlements unchanged) until the admin
+    // explicitly applies it - at which point every affected, connected key must get an instant refresh.
+    const p = await admin("POST", "/plans", planBody({ entitlements: { limits: { leads_per_day: null } } }));
+    const g = await admin("POST", "/licenses/generate", { plan_id: p.body.id });
+    const id = g.body.keys[0].id;
+    const m = machine();
+    const a = await activate(g.body.keys[0].key, m);
+
+    const res: Response = await (exports as any).default.fetch(new Request("https://lic.test/v1/live", { headers: { upgrade: "websocket", authorization: "Bearer " + a.body.token, "cf-connecting-ip": "203.0.113.10" } }));
+    expect(res.status).toBe(101);
+    const ws = (res as any).webSocket as WebSocket;
+    ws.accept();
+    const msgs: any[] = [];
+    ws.addEventListener("message", (e) => { try { msgs.push(JSON.parse(String(e.data))); } catch {} });
+    await sleep(100);
+
+    // 1) Editing the plan's limit to 5 (what the owner did) must NOT touch the already-issued key or push anything.
+    const put = await admin("PUT", `/plans/${p.body.id}`, { entitlements: { limits: { leads_per_day: 5 } } });
+    expect(put.body.note).toMatch(/Apply to keys/);
+    await sleep(150);
+    expect(msgs.some((x) => x.type === "refresh")).toBe(false);
+    let v = await validate(a.body.token, m);
+    expect(v.body.license.entitlements.limits.leads_per_day).toBeNull(); // still unlimited: the scraper would keep going past 5
+
+    // 2) Apply to keys (the fix: the dashboard now prompts for this immediately after Save) must update the
+    //    key AND push an instant refresh, exactly like a direct per-key PATCH already does.
+    const dry = await admin("POST", `/plans/${p.body.id}/apply`, { dry_run: true });
+    expect(dry.body.would_update).toBe(1);
+    const applied = await admin("POST", `/plans/${p.body.id}/apply`, { confirm: true });
+    expect(applied.body.updated).toBe(1);
+    const end = Date.now() + 2000;
+    while (Date.now() < end && !msgs.some((x) => x.type === "refresh")) await sleep(20);
+    expect(msgs.some((x) => x.type === "refresh")).toBe(true);
+
+    v = await validate(a.body.token, m);
+    expect(v.body.license.entitlements.limits.leads_per_day).toBe(5); // now actually enforced
+    ws.close();
+  });
 });
 
 describe("enforced updates", () => {

@@ -87,6 +87,19 @@ export function initExt({ api, guard, main, config, table, pageHead, loading, st
   const badge = (text, cls) => h("span", { class: "badge plain " + (cls || "") }, text);
 
   // ------------------------------------------------------------------ plans
+
+  /** Shared "Apply to keys" flow: dry-runs the bulk update, confirms, then pushes it (and an instant refresh to any open app). */
+  async function applyToKeys(id, { quietIfNone = false } = {}) {
+    const dry = await api("POST", `/plans/${id}/apply`, { dry_run: true });
+    if (!dry.would_update) { if (!quietIfNone) toast("No keys use this plan yet."); return false; }
+    if (await confirmDialog("Apply plan to all its keys?", `${dry.would_update} key${dry.would_update === 1 ? "" : "s"} will get this plan's current limits and features (custom edits on those keys are overwritten). Apps pick it up at their next check, or immediately if open.`, "Apply to " + dry.would_update + " keys")) {
+      const r = await api("POST", `/plans/${id}/apply`, { confirm: true });
+      toast(r.updated + " key" + (r.updated === 1 ? "" : "s") + " updated");
+      return true;
+    }
+    return false;
+  }
+
   function planForm(plan, done) {
     const isNew = !plan;
     const p = plan || { name: "", description: "", price_display: "", term_seconds: 30 * 86400, entitlements: null };
@@ -107,7 +120,7 @@ export function initExt({ api, guard, main, config, table, pageHead, loading, st
         h("div", { class: "row", style: { flexWrap: "nowrap" } }, tv, tu, h("label", { class: "check", style: { whiteSpace: "nowrap" } }, life, "Lifetime")),
         h("span", { class: "hint" }, "The term starts when the customer first activates the key.")),
       ed.el);
-    dialog({ wide: true, title: isNew ? "New plan" : "Edit plan: " + p.name, subtitle: isNew ? undefined : "Changing a plan affects new keys. Use Apply to keys to update existing ones.", body, actions: [
+    dialog({ wide: true, title: isNew ? "New plan" : "Edit plan: " + p.name, subtitle: isNew ? undefined : "Saving only changes new keys and this template. Existing keys on this plan keep their current limits until you apply it to them.", body, actions: [
       { label: "Cancel", onclick: (c) => c() },
       { label: isNew ? "Create plan" : "Save plan", kind: "primary", onclick: guard(async (c) => {
         let payload;
@@ -118,7 +131,13 @@ export function initExt({ api, guard, main, config, table, pageHead, loading, st
           else { const s = Math.round(parseFloat(tv.value) * UNIT[tu.value]); if (!Number.isFinite(s) || s < 3600 || s > 3650 * 86400) throw new Error("Term must be between 1 hour and 10 years."); payload.term_seconds = s; }
         } catch (e) { toast(e.message, true); return; }
         await api(isNew ? "POST" : "PUT", isNew ? "/plans" : "/plans/" + p.id, payload);
-        c(); toast(isNew ? "Plan created" : "Plan saved"); done();
+        c();
+        if (isNew) { toast("Plan created"); done(); return; }
+        toast("Plan saved");
+        // Existing keys on this plan are NOT touched by the PUT above (see the plan-update handler in admin_ext.ts).
+        // Prompt right here, instead of leaving it to a separate "Apply to keys" button the admin has to go find.
+        await applyToKeys(p.id, { quietIfNone: true });
+        done();
       }) }] });
   }
 
@@ -144,14 +163,7 @@ export function initExt({ api, guard, main, config, table, pageHead, loading, st
             : h("button", { class: "btn sm", onclick: guard(async () => { await api("PUT", "/plans/" + p.id, { active: true }); toast("Plan restored"); reload(); }) }, "Restore")) },
       ], d.plans, { empty: "No plans yet." }));
     }
-    async function applyDialog(p) {
-      const dry = await api("POST", `/plans/${p.id}/apply`, { dry_run: true });
-      if (!dry.would_update) { toast("No keys use this plan yet."); return; }
-      if (await confirmDialog("Apply plan to all its keys?", `${dry.would_update} key${dry.would_update === 1 ? "" : "s"} will get this plan's current limits and features (custom edits on those keys are overwritten). Apps pick it up at their next check, or immediately if open.`, "Apply to " + dry.would_update + " keys")) {
-        const r = await api("POST", `/plans/${p.id}/apply`, { confirm: true });
-        toast(r.updated + " keys updated"); reload();
-      }
-    }
+    async function applyDialog(p) { if (await applyToKeys(p.id)) reload(); }
     await reload();
   }
 
