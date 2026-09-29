@@ -4,6 +4,9 @@ import { api, type User, type Workspace } from "./api";
 interface AuthState {
   user: User | null;
   workspaces: Workspace[];
+  /** The user's primary workspace (first created). */
+  workspace: Workspace | null;
+  isAdmin: boolean;
   loading: boolean;
   refresh: () => Promise<void>;
   logout: () => Promise<void>;
@@ -40,7 +43,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setWorkspaces([]);
   };
 
-  return <AuthContext.Provider value={{ user, workspaces, loading, refresh, logout }}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={{
+        user,
+        workspaces,
+        workspace: workspaces[0] ?? null,
+        isAdmin: user?.role === "admin" || user?.role === "super_admin",
+        loading,
+        refresh,
+        logout,
+      }}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth(): AuthState {

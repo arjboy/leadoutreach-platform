@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { useAuth } from "../AuthContext";
+import { homePath } from "../routing";
 
 export default function Login() {
   const [email, setEmail] = useState("");
@@ -16,9 +17,9 @@ export default function Login() {
     setError(null);
     setBusy(true);
     try {
-      await api.login(email, password);
+      const me = await api.login(email, password);
       await refresh();
-      navigate("/dashboard");
+      navigate(homePath(me.user, me.workspaces[0] ?? null));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Something went wrong. Try again.");
     } finally {

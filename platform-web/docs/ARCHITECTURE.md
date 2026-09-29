@@ -18,7 +18,7 @@ No login required. This is the "cinematic, bento, expressive" layer — go bold 
 | Page | Route | Status | Purpose / key elements |
 |---|---|---|---|
 | Landing | `/` | ✅ | Hero (headline, subhead, dual CTA), bento feature grid (6 cards: Lead discovery, CRM, Outreach, AI assistant, Content studio, Analytics), 4-step "how it works", final CTA, footer |
-| Pricing | `/pricing` | 🚧 | Needs: plan cards pulled from a new public `GET /api/plans` endpoint (doesn't exist yet — current `/api/admin/plans` is admin-only), price/features/limits per plan, CTA into signup or checkout depending on login state |
+| Pricing | `/pricing` | ✅ | Plan cards from public `GET /api/plans` (visible+active plans only; price, features, limits exactly as the admin configured them — nothing defaulted; empty state when none). CTA: signup when logged out; for a logged-in unsubscribed user the checkout button is disabled with an honest "not available yet" until a payment provider is chosen |
 | Privacy | external | ✅ | Currently reused from the desktop app's site (`leadgen-license...workers.dev/privacy`) — written for the desktop product specifically ("Windows desktop software"), needs a platform-specific rewrite eventually |
 | Terms | external | ✅ | Same caveat as Privacy |
 | About | — | ⬜ | Not built. Optional — only add if there's real content (no fake team photos/bios) |
@@ -31,25 +31,26 @@ No login required. This is the "cinematic, bento, expressive" layer — go bold 
 
 | Page | Route | Status | Purpose / key elements |
 |---|---|---|---|
-| Sign up | `/signup` | ✅ | Name, email, password. Creates user + a workspace + session. |
-| Log in | `/login` | ✅ | Email, password. Routes to `/dashboard` on success today — **needs the subscribed-vs-not branch you asked for** (see Routing logic below). |
+| Sign up | `/signup` | ✅ | Name, email, password. Creates user + a workspace + session, then goes to `/onboarding`. |
+| Log in | `/login` | ✅ | Email, password. Routes by state (see Routing logic): onboarding → pricing → dashboard. |
 | Forgot password | — | 🔧 | Backend exists (`POST /api/auth/forgot-password`), no frontend page |
 | Reset password | — | 🔧 | Backend exists (`POST /api/auth/reset-password`), no frontend page (needs a `?token=` landing page with a new-password form) |
 | Verify email | — | 🔧 | Backend exists (`POST /api/auth/verify-email/request` + `/confirm`), no frontend page. Also: email *sending* isn't configured yet (no Resend key set) — verification currently can't actually reach a user's inbox |
 
 ---
 
-## Onboarding (new — not started)
+## Onboarding
 
-Per your instruction: ask about the user/business before dropping them into the app. Runs once, right after signup, before the app or pricing.
+Runs once, right after signup, before pricing or the app. **Built and browser-verified.**
 
 | Step | Status | Notes |
 |---|---|---|
-| Business profile | ⬜ | Business name, industry, location, what they sell/offer — needs new backend fields (likely on `workspaces`, or a new `workspace_profile` table) |
-| Goals | ⬜ | What they're trying to achieve (leads, sales, bookings — matches the "marketing goals" concept from the spec) |
-| (Skippable) integrations/AI setup | ⬜ | Spec allows skipping — don't force every step |
+| Business name + industry | ✅ | `/onboarding` step 1; saved per step so a user can resume |
+| Location + what they offer | ✅ | Step 2 |
+| Goals | ✅ | Step 3, multi-select from a fixed UI vocabulary (leads/sales/bookings/brand awareness/retention/other). At least one required to finish |
+| (Skippable) integrations/AI setup | ⬜ | Not built — nothing to connect yet |
 
-**Backend needed:** new table or columns to store the answers, plus an `onboarding_completed_at` flag on the workspace so the routing logic (below) knows whether to show onboarding again.
+Backend: `workspace_profiles` table (migration 0005); `GET/PUT /api/workspaces/:id/onboarding` (member-gated; only owner/admin may write); `onboarding_completed_at` is the single completion signal, surfaced as `onboardingCompleted` on each workspace in `/api/auth/me`. Finishing renames the workspace to the business name.
 
 ---
 
@@ -59,7 +60,7 @@ Only shown to users who are logged in but **not subscribed** (see Routing logic)
 
 | Page | Status | Notes |
 |---|---|---|
-| Choose plan / checkout | ⬜ | Needs a real payment provider decision (Stripe vs Razorpay vs both — not decided yet) before this can charge anyone for real |
+| Choose plan / checkout | ⬜ | **Blocked on a decision: payment provider (Stripe vs Razorpay vs both).** Not built on purpose — nothing that charges real money until that's decided |
 | Payment success | ⬜ | Confirms subscription activated, routes into onboarding or the app |
 | Payment failed/cancelled | ⬜ | Clear reason, retry path |
 | Billing settings | ⬜ | Part of Settings (below) — current plan, change plan, cancel, invoices |
@@ -70,7 +71,7 @@ Only shown to users who are logged in but **not subscribed** (see Routing logic)
 
 ## Routing logic (ties login/signup/onboarding/pricing/app together)
 
-This is the exact behavior you described — not built yet, needs both backend (a "subscribed" signal on `/api/auth/me`) and frontend (redirect logic):
+**Built and browser-verified.** `/api/auth/me` and `/login` return `role` on the user and, per workspace, `onboardingCompleted`, `subscription {status, planId}` and `subscribed` (true only for `trial`/`active`). Frontend guards live in `RequireAuth.tsx` (`RequireApp`, `RequireAdmin`) and `routing.ts`. Admins are exempt from the subscription gate (they operate the platform). Until a payment provider exists, the only way a workspace becomes subscribed is an admin assigning a plan + status in the admin panel.
 
 ```
 Sign up / Log in
@@ -120,28 +121,22 @@ Restrained, functional, high information density — per your earlier "UI later"
 
 ---
 
-## Admin panel (full control — not started as UI; the API already exists)
+## Admin panel
 
-Everything below already has a working, tested backend at `/api/admin/*` (Phase 6, commit history has the details) — **this entire section is UI work over an existing API**, not new backend, except where noted.
+UI built over the existing tested `/api/admin/*` API (browser-verified end to end: create feature/metric/plan → grant → public pricing reflects it → assign to a workspace → user is routed into the app → audit entry recorded). Route guard `RequireAdmin` (server enforces `requireAdmin` independently). Entry point: "Admin panel" in the app sidebar, admins only.
 
-| Page | Status | Backend endpoint(s) | Notes |
+| Page | Route | Status | Notes |
 |---|---|---|---|
-| Overview / dashboard | ⬜ | — | New: needs summary queries (user count, workspace count, active subscriptions) — not built yet |
-| Users | ⬜ | 🔧 none dedicated yet | Would need a `GET /api/admin/users` list endpoint — doesn't exist yet |
-| Workspaces | ⬜ | 🔧 `GET /api/admin/workspaces` | List + `GET /:id/entitlements` for a support/debug view |
-| Plans | ⬜ | 🔧 full CRUD exists | Create/edit plans, set features (on/off) and limits (number/unlimited/blocked) per plan |
-| Features | ⬜ | 🔧 full CRUD exists | Admin defines feature keys here — nothing is hardcoded, this literally creates the rows other screens gate on |
-| Usage metrics | ⬜ | 🔧 full CRUD exists | Same idea — admin defines metered quantities (e.g. `leads`, `ai_requests`) here |
-| Workspace subscriptions | ⬜ | 🔧 `PUT /api/admin/workspaces/:id/subscription` | Assign/change a workspace's plan and status |
-| Per-workspace overrides | ⬜ | 🔧 full CRUD exists | Support/exception handling — grant or block a specific feature/limit for one workspace without touching its plan |
-| Audit log | ⬜ | 🔧 `GET /api/admin/audit` | Every admin mutation is already logged server-side — just needs a table UI |
-| AI providers | — | ⬜ | Not started — platform-wide AI config (default provider/model), separate from per-user BYOK |
-| Integrations health | — | ⬜ | Not started |
-| Feature flags | — | ⬜ | Not started (distinct from per-plan features — these would be global kill-switches) |
-| Support tickets | — | ⬜ | Not started |
-| System settings | — | ⬜ | Not started |
+| Plans | `/admin/plans`, `/admin/plans/:id` | ✅ | Create/edit/delete; price is free text (blank = "Contact us"); per-plan feature grants (not granted / enabled / disabled) and limits (not granted / unlimited / N) |
+| Features | `/admin/features` | ✅ | Define/deactivate/delete feature keys |
+| Usage metrics | `/admin/usage-metrics` | ✅ | Define metered quantities, unit, reset period |
+| Workspaces | `/admin/workspaces`, `/admin/workspaces/:id` | ✅ | List; per-workspace subscription (plan + status), feature/limit overrides, effective entitlements |
+| Audit log | `/admin/audit` | ✅ | Paginated |
+| Overview / dashboard | — | ⬜ | Needs new summary queries |
+| Users | — | ⬜ | Needs a new `GET /api/admin/users` |
+| AI providers / Integrations health / Feature flags / Support tickets / System settings | — | ⬜ | Not started |
 
-**Access control:** already built — `users.role` (`user`/`admin`/`super_admin`), enforced server-side via `requireAdmin` middleware on every `/api/admin/*` route. A one-time bootstrap mechanism exists to promote the first admin (token-gated, dies the instant any admin exists) — details in `platform-api/src/rbac.ts`.
+**Access control:** `users.role` (`user`/`admin`/`super_admin`); one-time token-gated bootstrap promotes the first admin (`platform-api/src/rbac.ts`).
 
 ---
 

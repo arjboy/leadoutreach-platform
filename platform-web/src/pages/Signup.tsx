@@ -19,7 +19,7 @@ export default function Signup() {
     try {
       await api.signup(email, password, name || undefined);
       await refresh();
-      navigate("/dashboard");
+      navigate("/onboarding"); // brand-new workspace: onboarding is always first
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Something went wrong. Try again.");
     } finally {

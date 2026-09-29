@@ -55,7 +55,7 @@ function initials(name: string, email: string): string {
 }
 
 export default function AppShell({ children }: { children: ReactNode }) {
-  const { user } = useAuth();
+  const { user, isAdmin } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -84,6 +84,13 @@ export default function AppShell({ children }: { children: ReactNode }) {
             })}
           </div>
         ))}
+        {isAdmin && (
+          <div className="nav-group">
+            <div className="nav-item" onClick={() => navigate("/admin")}>
+              <span className="nav-icon">⚙</span>Admin panel
+            </div>
+          </div>
+        )}
         <div className="sidebar-footer">
           <span className="faint small">{user?.email}</span>
           <span className="avatar">{user ? initials(user.name, user.email) : ""}</span>

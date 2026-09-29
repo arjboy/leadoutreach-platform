@@ -459,3 +459,54 @@ a:focus-visible, input:focus-visible { outline: 2px solid var(--gold); outline-o
   background: var(--ink);
   color: var(--text);
 }
+
+/* ---- onboarding ---- */
+.onboarding-card { max-width: 480px; }
+.onboarding-progress { display: flex; gap: 6px; }
+.onboarding-dot { flex: 1; height: 3px; border-radius: 2px; background: var(--line); }
+.onboarding-dot.on { background: var(--gold); }
+.onboarding-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 6px; }
+.auth-card textarea {
+  padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm, 8px);
+  background: var(--ink); color: var(--text); font: inherit; resize: vertical;
+}
+.auth-card textarea:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+.goal-grid { display: flex; flex-wrap: wrap; gap: 10px; }
+.goal-chip {
+  background: none; border: 1px solid var(--line); color: var(--text-soft); border-radius: 999px;
+  padding: 9px 16px; cursor: pointer; font: inherit; font-size: 0.9rem;
+}
+.goal-chip:hover { border-color: var(--text-faint); }
+.goal-chip.on { border-color: var(--gold); color: var(--gold); background: var(--gold-soft); }
+
+/* ---- pricing ---- */
+.pricing { max-width: 1040px; margin: 0 auto; padding: 56px 24px 80px; }
+.pricing h1 { text-align: center; font-size: 2.2rem; margin-bottom: 32px; }
+.pricing-notice { max-width: 620px; margin: 0 auto 32px; text-align: center; border: 1px solid var(--gold); color: var(--text); background: var(--gold-soft); border-radius: var(--radius); padding: 14px 18px; font-size: 0.92rem; }
+.plan-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px; }
+.plan-card { border: 1px solid var(--line); background: var(--surface); border-radius: var(--radius); padding: 28px; display: flex; flex-direction: column; gap: 12px; }
+.plan-card h2 { font-size: 1.15rem; }
+.plan-price { font-size: 1.8rem; font-weight: 700; letter-spacing: -0.01em; }
+.plan-list { list-style: none; padding: 0; margin: 8px 0 16px; display: flex; flex-direction: column; gap: 8px; font-size: 0.9rem; color: var(--text-soft); flex: 1; }
+.plan-list li::before { content: "✓"; color: var(--gold); margin-right: 8px; }
+.plan-cta { text-align: center; }
+
+/* ---- admin ---- */
+.admin-h2 { font-size: 1.05rem; margin: 32px 0 4px; }
+.admin-intro { margin-bottom: 16px; max-width: 680px; }
+.admin-form { display: flex; flex-direction: column; gap: 14px; border: 1px solid var(--line); border-radius: var(--radius); padding: 24px; background: var(--surface); }
+.admin-form label { display: flex; flex-direction: column; gap: 6px; font-size: 0.85rem; color: var(--text-soft); }
+.admin-form input, .admin-form textarea, .admin-form select, .admin-inline-form input, .admin-inline-form select, .data-table select, .data-table input[type="number"] {
+  padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--ink); color: var(--text); font: inherit; font-size: 0.9rem;
+}
+.admin-checks { display: flex; gap: 24px; flex-wrap: wrap; }
+.admin-checks label { flex-direction: row; align-items: center; gap: 8px; }
+.admin-inline-form { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 20px; align-items: center; }
+.admin-inline-form input { flex: 1; min-width: 140px; }
+.limit-controls { display: flex; gap: 8px; align-items: center; }
+.data-table.static tbody tr { cursor: default; }
+.data-table.static tbody tr:hover { background: none; }
+.admin-pre { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; overflow-x: auto; font-size: 0.8rem; }
+.admin-detail { max-width: 360px; word-break: break-all; }
+.nav-item { text-decoration: none; }
+code { font-size: 0.85em; color: var(--text-soft); }
