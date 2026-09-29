@@ -151,3 +151,5 @@ Everything below already has a working, tested backend at `/api/admin/*` (Phase 
 - **Two visual layers**: marketing (Landing/Pricing/etc.) can be bold/bento/cinematic; the app itself stays dense and functional.
 - **Sidebar nav structure** (`AppShell.tsx`) already reflects the intended full nav — Overview, AI Assistant, Leads/CRM/Outreach, Campaigns/Ads/Social/Content, Analytics/Attribution, Desktop App/Integrations/Settings. Unbuilt items show as visibly disabled ("Not built yet"), never as dead or fake links.
 - **Multi-tenancy**: every workspace-scoped API route requires `requireWorkspaceMember` — this is load-bearing security, not something to route around from the frontend.
+
+<!-- Workers Builds Git integration test marker: 2026-09-29T10:18:09Z -->
