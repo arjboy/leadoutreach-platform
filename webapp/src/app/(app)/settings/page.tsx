@@ -61,6 +61,13 @@ export default function Settings() {
     for (const n of ["lo_leads", "lo_projects", "lo_templates", "lo_suppression", "lo_searches", "lo_campaigns", "lo_accounts", "lo_queue", "lo_history", "lo_settings"]) await sb().from(n).delete().gte("user_id", "00000000-0000-0000-0000-000000000000");
     toast("All data erased", "ok"); location.reload();
   }
+  async function changePassword() {
+    const pw = prompt("New password (at least 8 characters):");
+    if (!pw) return;
+    if (pw.length < 8) { toast("Use at least 8 characters.", "err"); return; }
+    const { error } = await sb().auth.updateUser({ password: pw });
+    toast(error ? error.message : "Password changed", error ? "err" : "ok");
+  }
   async function saveKey() {
     try { await api("/api/accounts", { action: "set_places_key", key }); setKey(""); toast(key ? "Places API key saved (encrypted)" : "Key removed", "ok"); location.reload(); }
     catch (e) { toast(e instanceof Error ? e.message : "Failed", "err"); }
@@ -73,7 +80,7 @@ export default function Settings() {
         <div className="grid g2"><label className="field">Your name<input className="input" value={p.display_name} onChange={(e) => setP({ ...p, display_name: e.target.value })} /></label>
           <label className="field">Default phone country<select value={p.country_code} onChange={(e) => setP({ ...p, country_code: e.target.value })}>{COUNTRIES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label></div>
         <label className="field">Message signature<textarea value={p.signature} onChange={(e) => setP({ ...p, signature: e.target.value })} /></label>
-        <div className="muted small">Signed in as <b>{session.user.email}</b> · active device: {device}. Signing in elsewhere ends this session.</div></div>
+        <div className="row"><div className="muted small" style={{ flex: 1 }}>Signed in as <b>{session.user.email}</b> · active device: {device}. Signing in elsewhere ends this session.</div><button className="btn sm" onClick={changePassword}>Change password</button></div></div>
       <div className="card col"><h3>Appearance</h3><div className="row">{["system", "dark", "light"].map((m) => <button key={m} className={`btn ${p.theme === m ? "primary" : ""}`} onClick={() => { setP({ ...p, theme: m }); saveProfile({ theme: m }); }}>{m[0].toUpperCase() + m.slice(1)}</button>)}</div></div>
       <div className="card col"><h3>Lead scoring</h3>
         <div className="row"><label className="field" style={{ width: 180 }}>High if rating below<input className="input" type="number" step="0.1" value={s.score_threshold ?? ""} placeholder="4.0" onChange={(e) => set("score_threshold", e.target.value)} /></label>
