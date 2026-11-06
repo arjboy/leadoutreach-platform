@@ -93,6 +93,7 @@ function Login() {
             <label className="field">Email<input className="input" type="email" autoComplete="email" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@company.com" /></label>
             {err && <div className="banner danger" role="alert">{err}</div>}
             <button className="btn primary" disabled={busy || !email}>{busy ? "Sending…" : "Continue with email"}</button>
+            <button type="button" className="btn ghost sm" onClick={() => { try { sessionStorage.setItem(PENDING, "1"); } catch {} setErr(""); setStage("code"); }}>I already have a link or code from an email</button>
             <p className="faint small" style={{ margin: 0 }}>Signing in here ends your session on any other device.</p>
           </form>
         ) : (
@@ -104,7 +105,7 @@ function Login() {
             <button className="btn primary" disabled={busy || code.length < 6}>{busy ? "Signing in…" : "Sign in"}</button>
             <div className="row" style={{ justifyContent: "space-between" }}>
               <button type="button" className="btn ghost sm" onClick={() => { setStage("email"); setCode(""); setErr(""); }}>Use a different email</button>
-              <button type="button" className="btn ghost sm" disabled={cool > 0 || busy} onClick={() => send()}>{cool > 0 ? `Resend in ${cool}s` : "Resend email"}</button>
+              <button type="button" className="btn ghost sm" disabled={cool > 0 || busy || !email} onClick={() => send()}>{cool > 0 ? `Resend in ${cool}s` : "Resend email"}</button>
             </div>
           </form>
         )}
