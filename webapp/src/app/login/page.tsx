@@ -37,11 +37,14 @@ function Login() {
         if (error) throw new Error(/invalid login/i.test(error.message) ? "Wrong email or password." : /confirm/i.test(error.message) ? "Confirm your email first — check your inbox for the confirmation message." : error.message);
         await claimAndGo();
       } else {
-        const { data, error } = await sb().auth.signUp({ email: email.trim(), password: pw });
-        if (error) throw new Error(/rate|seconds/i.test(error.message) ? "Too many emails requested right now. Wait a few minutes and try again." : /registered|already/i.test(error.message) ? "That email already has an account — switch to Sign in." : error.message);
-        if (data.user && (data.user.identities?.length ?? 1) === 0) throw new Error("That email already has an account — switch to Sign in.");
-        if (data.session) await claimAndGo();
-        else { setInfo("Account created. We sent a confirmation email — click the link in it, then come back and sign in."); setMode("in"); setPw(""); setPw2(""); }
+        const { error } = await sb().rpc("lo_register", { p_email: email.trim(), p_password: pw });
+        if (error) {
+          const m = error.message;
+          throw new Error(/already_registered/.test(m) ? "That email already has an account — switch to Sign in." : /rate_limited/.test(m) ? "Too many sign-ups from your network. Try again in an hour." : /weak_password/.test(m) ? "Use at least 8 characters for your password." : /invalid_email/.test(m) ? "That email address doesn't look right." : m);
+        }
+        const { error: e2 } = await sb().auth.signInWithPassword({ email: email.trim(), password: pw });
+        if (e2) throw new Error(e2.message);
+        await claimAndGo();
       }
     } catch (x) { setErr(x instanceof Error ? x.message : "Something went wrong"); }
     setBusy(false);
