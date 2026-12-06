@@ -31,7 +31,7 @@ page layout.
 | Incoming replies (short text + metadata) | sidecar memory only, never written to disk by the engine |
 
 Removing/logging out an account deletes only that account's auth folder. The engine talks only to WhatsApp's servers
-(and fetches the current WhatsApp Web version number from GitHub at connect time, falling back to the bundled one).
+(it presents a pinned WhatsApp Web version number; if WhatsApp rejects it, the engine reads the current number from WhatsApp's own site, web.whatsapp.com, remembers it in `data/wa_version_cache.json`, and reconnects by itself).
 
 ## Honest risk
 This is an **unofficial** connection. WhatsApp can restrict or ban numbers that send many unsolicited messages, and

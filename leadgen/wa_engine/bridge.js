@@ -23,7 +23,7 @@
  */
 import http from 'node:http';
 import path from 'node:path';
-import { mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { timingSafeEqual } from 'node:crypto';
 import pino from 'pino';
 import {
@@ -31,7 +31,7 @@ import {
 } from '@whiskeysockets/baileys';
 import {
   normalizeJid, digitsOf, decideReconnect, redactId, scrubFields, redactLine, RingMap, SeqRing, statusName,
-  betterStatus, extractText, mapSendError, mapAckError, sleep, withTimeout, createSerialQueue,
+  betterStatus, extractText, mapSendError, mapAckError, sleep, withTimeout, createSerialQueue, parseClientRevision,
 } from './helpers.js';
 
 const TOKEN = process.env.LEADGEN_WA_TOKEN || '';
@@ -65,29 +65,66 @@ function log(level, event, fields = {}) {
 const baileysLogger = pino({ level: 'warn' }, { write: (line) => { try { process.stderr.write(redactLine(String(line))); } catch { /* */ } } });
 
 // ---------------------------------------------------------------- WhatsApp Web version
-// PRIVACY: the version number LeadGen presents to WhatsApp is PINNED (wa_version.json, else the Baileys default that
-// ships in node_modules). LeadGen never asks GitHub for a newer one on its own. The lookup
-// (raw.githubusercontent.com, via Baileys' fetchLatestBaileysVersion) happens ONLY as an explicit fallback:
-//   - the user pressed "Allow a one-time version lookup" (connect body {fetchVersion: true}), or
-//   - the user opted in to the automatic fallback (connect body {versionFallback: 'auto'}) AND WhatsApp answered
-//     the connection with 405 (version rejected).
+// WhatsApp retires old WhatsApp Web version numbers every few weeks (connection code 405). The number LeadOutreach
+// presents is PINNED (wa_version.json, else the Baileys default that ships in node_modules) and is only refreshed
+// when WhatsApp actually rejects it, or the user presses "Look up and retry":
+//   1. the current number is read from WhatsApp's OWN site (https://web.whatsapp.com/sw.js, the same host the engine
+//      already talks to, so no third party sees anything),
+//   2. only if that fails, from the public Baileys file on GitHub (raw.githubusercontent.com, via fetchLatestBaileysVersion).
+// The newest number found is remembered in <data>/wa_version_cache.json so the next start needs no lookup. A lookup can
+// never move the version BACKWARDS below the pin (GitHub's copy lags behind WhatsApp).
+//   - explicit: connect body {fetchVersion: true} (the user pressed "Look up and retry"), or
+//   - automatic: connect body {versionFallback: 'auto'} AND WhatsApp answered the connection with 405.
+const WA_SW_URL = 'https://web.whatsapp.com/sw.js';
+function validVersion(v) {
+  return Array.isArray(v) && v.length === 3 && v.every((n) => Number.isInteger(n)) ? v : null;
+}
+function newest(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i] ? a : b;
+  return a;
+}
 function loadPinned() {
   try {
-    const raw = JSON.parse(readFileSync(new URL('./wa_version.json', import.meta.url), 'utf8'));
-    if (Array.isArray(raw.version) && raw.version.length === 3 && raw.version.every((n) => Number.isInteger(n))) return raw.version;
-  } catch { /* fall through to the library default */ }
-  return null;
+    return validVersion(JSON.parse(readFileSync(new URL('./wa_version.json', import.meta.url), 'utf8')).version);
+  } catch { return null; /* fall through to the library default */ }
 }
-const PINNED_VERSION = loadPinned();
-let cachedVersion = null; // only ever set by an explicit lookup
+const CACHE_FILE = AUTH_ROOT ? path.join(path.dirname(AUTH_ROOT), 'wa_version_cache.json') : '';
+function loadCached() {
+  try { return CACHE_FILE ? validVersion(JSON.parse(readFileSync(CACHE_FILE, 'utf8')).version) : null; } catch { return null; }
+}
+function saveCached(v) {
+  try { if (CACHE_FILE) writeFileSync(CACHE_FILE, JSON.stringify({ version: v, saved: new Date().toISOString() })); } catch { /* best effort */ }
+}
+const PINNED_VERSION = newest(loadPinned(), loadCached());   // never older than what a past lookup found
+let cachedVersion = null;                                    // only ever set by a lookup in this process
+async function fetchWaWebVersion() {
+  const r = await withTimeout(fetch(WA_SW_URL, { headers: { 'user-agent': 'Mozilla/5.0 LeadOutreach' } }), 8000, 'version fetch');
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const v = parseClientRevision(await withTimeout(r.text(), 8000, 'version read'));
+  if (!v) throw new Error('no client_revision in the page');
+  return v;
+}
 async function resolveVersion() {
+  let found = null;
   try {
-    log('info', 'version_lookup', { reason: 'explicit fallback' });
-    const { version } = await withTimeout(fetchLatestBaileysVersion(), 8000, 'version fetch');
-    // The GitHub copy can lag behind WhatsApp: a lookup must never downgrade below the pinned revision.
-    cachedVersion = PINNED_VERSION && PINNED_VERSION[2] > version[2] ? PINNED_VERSION : version;
+    log('info', 'version_lookup', { reason: 'explicit fallback', source: 'web.whatsapp.com' });
+    found = await fetchWaWebVersion();
   } catch (e) {
-    log('warn', 'version_fetch_failed', { detail: String(e?.message || e), cached: !!cachedVersion });
+    log('warn', 'version_fetch_failed', { source: 'web.whatsapp.com', detail: String(e?.message || e) });
+  }
+  if (!found) {
+    try {
+      log('info', 'version_lookup', { reason: 'explicit fallback', source: 'github' });
+      found = validVersion((await withTimeout(fetchLatestBaileysVersion(), 8000, 'version fetch')).version);
+    } catch (e) {
+      log('warn', 'version_fetch_failed', { source: 'github', detail: String(e?.message || e), cached: !!cachedVersion });
+    }
+  }
+  if (found) {
+    cachedVersion = newest(found, PINNED_VERSION);
+    if (PINNED_VERSION === null || cachedVersion !== PINNED_VERSION) saveCached(cachedVersion);
   }
   return cachedVersion;
 }

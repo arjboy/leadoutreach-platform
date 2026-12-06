@@ -51,7 +51,7 @@ ALLOWED_PY = {
     "browser-launch": {"leadgen/ui/pages/lead_detail.py": "8", "leadgen/ui/announcements.py": "8"},
 }
 ALLOWED_JS = {
-    "node-outbound": {},
+    "node-outbound": {"leadgen/wa_engine/bridge.js": "4"},   # fetch(web.whatsapp.com/sw.js): version fallback only
     "baileys-version-lookup": {"leadgen/wa_engine/bridge.js": "4"},
     "baileys-socket": {"leadgen/wa_engine/bridge.js": "3"},
     "node-listen": {"leadgen/wa_engine/bridge.js": "loopback"},
@@ -62,6 +62,7 @@ ALLOWED_HOSTS = {
     "oauth2.googleapis.com": "Google token endpoint (row 5)",
     "www.googleapis.com": "Gmail scope names + userinfo (row 5)",
     "127.0.0.1": "loopback sidecar (local only)",
+    "web.whatsapp.com": "WhatsApp Web version lookup, only when WhatsApp rejects the pinned version (row 4)",
     "maps.google.com": "sample data generator (devtools, never fetched)",
     "www.instagram.com": "profile link built from a handle (row 8, never fetched)",
     "wa.me": "click-to-chat link built for the user's browser (row 8)",

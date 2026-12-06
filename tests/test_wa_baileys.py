@@ -605,17 +605,18 @@ def test_panel_typing_selector_and_timing_text(qapp, repo, bridge):
         s.shutdown()
 
 
-# ------------------------------------------------------------------ WhatsApp Web version: pinned, GitHub only with permission
+# ------------------------------------------------------------------ WhatsApp Web version: pinned, refreshed from WhatsApp only when rejected
 def _connect_bodies(bridge):
     return [b for _, p, b in bridge.requests if p.endswith("/connect")]
 
 
-def test_connect_never_asks_for_a_github_lookup_by_default(session, bridge, repo):
+def test_connect_enables_the_automatic_version_fix_by_default(session, bridge, repo):
     aid = session.add_account("V")
     wait_for(lambda: _connect_bodies(bridge))
     body = _connect_bodies(bridge)[-1]
-    assert "fetchVersion" not in body and "versionFallback" not in body     # pinned version, no network to GitHub
-    assert session.version_fetch_mode() == "off"
+    assert "fetchVersion" not in body                                        # pinned version first: no lookup up front
+    assert body.get("versionFallback") == "auto"                             # ...but fix a 405 rejection by itself
+    assert session.version_fetch_mode() == "auto"
 
 
 def test_explicit_lookup_and_opt_in_fallback_are_passed_to_the_engine(session, bridge, repo):
@@ -624,13 +625,15 @@ def test_explicit_lookup_and_opt_in_fallback_are_passed_to_the_engine(session, b
     session.connect_account(aid, fetch_version=True)                         # the user pressed "Look up and retry"
     wait_for(lambda: len(_connect_bodies(bridge)) >= 2)
     assert _connect_bodies(bridge)[-1]["fetchVersion"] is True
-    session.set_version_fetch_mode("auto")                                   # the user opted in to the fallback
-    assert repo.get_setting("wa.version_fetch") == "auto"
+    session.set_version_fetch_mode("off")                                    # the user turned the automatic fix off
+    assert repo.get_setting("wa.version_fetch") == "off"
     session.connect_account(aid)
     wait_for(lambda: len(_connect_bodies(bridge)) >= 3)
     last = _connect_bodies(bridge)[-1]
-    assert last.get("versionFallback") == "auto" and "fetchVersion" not in last
-    session.set_version_fetch_mode("whatever")
+    assert "versionFallback" not in last and "fetchVersion" not in last
+    session.set_version_fetch_mode("auto")
+    assert session.version_fetch_mode() == "auto"
+    session.set_version_fetch_mode("whatever")                               # anything but "auto" means off
     assert session.version_fetch_mode() == "off"
 
 
@@ -645,13 +648,13 @@ def test_version_rejected_state_is_surfaced_and_panel_offers_one_time_lookup(qap
         s.start()
         wait_for(lambda: (s.account(aid) or {}).get("version_outdated"))
         wait_for(lambda: not panel.version_box.isHidden())
-        assert "GitHub" in panel.version_text.text() and panel.version_auto.isChecked() is False
+        assert "web.whatsapp.com" in panel.version_text.text() and panel.version_auto.isChecked() is True
         before = len(_connect_bodies(bridge))
         panel.btn_version.click()
         wait_for(lambda: len(_connect_bodies(bridge)) > before)
         assert _connect_bodies(bridge)[-1]["fetchVersion"] is True and panel.version_box.isHidden()
-        panel.version_auto.setChecked(True)
-        assert repo.get_setting("wa.version_fetch") == "auto"
+        panel.version_auto.setChecked(False)
+        assert repo.get_setting("wa.version_fetch") == "off"
         panel.shutdown()
     finally:
         s.shutdown()
@@ -669,6 +672,6 @@ def test_pinned_version_file_and_bridge_do_not_fetch_by_default():
     assert "if (a.fetchVersion)" in guarded
     assert js.count("resolveVersion()") == 2         # its definition and the single guarded call
     # a lookup may never downgrade below the pin, and the build must actually ship the pin file
-    assert "PINNED_VERSION[2] > version[2]" in js
+    assert "newest(found, PINNED_VERSION)" in js and "parseClientRevision" in js
     prep = (Path(__file__).resolve().parent.parent / "build" / "prepare_engine.ps1").read_text(encoding="utf-8")
     assert '"wa_version.json"' in prep

@@ -227,13 +227,13 @@ class WhatsAppPanel(QWidget):
         self.privacy = label(PRIVACY_TEXT, "small", wrap=True)
         root.addWidget(self.privacy)
 
-        # ---- WhatsApp Web version: pinned; a GitHub lookup only ever happens with the user's permission
+        # ---- WhatsApp Web version: pinned; refreshed from WhatsApp's own site when WhatsApp rejects it (automatic unless turned off)
         self.version_box = QFrame()
         self.version_box.setProperty("notice", "warning")
         vl = QHBoxLayout(self.version_box)
         vl.setContentsMargins(12, 10, 12, 10)
         self.version_text = label("WhatsApp did not accept the WhatsApp Web version number built into LeadOutreach. "
-                                  "Allow ONE lookup of the current number on GitHub (raw.githubusercontent.com) "
+                                  "Allow ONE lookup of the current number from WhatsApp's own site (web.whatsapp.com) "
                                   "and retry?", wrap=True)
         self.btn_version = button("Look up and retry", variant="primary", size="sm")
         vl.addWidget(self.version_text, 1)
@@ -316,10 +316,11 @@ class WhatsAppPanel(QWidget):
         typing_row.addWidget(self.typing)
         typing_row.addStretch(1)
         self.accounts_card.add(typing_row)
-        self.version_auto = QCheckBox("If WhatsApp rejects LeadOutreach's built-in version number, look it up on GitHub "
-                                      "automatically (off = ask me first)")
-        self.version_auto.setToolTip("LeadOutreach never contacts GitHub by itself. Only when this is on, or when you "
-                                     "press 'Look up and retry', one request goes to raw.githubusercontent.com.")
+        self.version_auto = QCheckBox("If WhatsApp rejects LeadOutreach's built-in version number, fix it automatically by "
+                                      "looking up the current one on WhatsApp's site (off = ask me first)")
+        self.version_auto.setToolTip("Only when WhatsApp rejects the built-in version number (or when you press 'Look up and retry'), one "
+                                     "request goes to web.whatsapp.com, the same site LeadOutreach already talks to. "
+                                     "The result is remembered; nothing is sent about you.")
         self.accounts_card.add(self.version_auto)
         self.accounts_card.add(label("Natural is safer for bulk sending: WhatsApp sees a human-like pause before each "
                                      "message. Test messages below are always sent instantly.", "small", wrap=True))
@@ -463,7 +464,7 @@ class WhatsAppPanel(QWidget):
         self._update_link()
 
     def _lookup_version(self) -> None:
-        """The user allowed ONE GitHub lookup of the WhatsApp Web version number: reconnect with it."""
+        """The user allowed ONE lookup of the WhatsApp Web version number: reconnect with it."""
         for aid in list(getattr(self, "_outdated", [])):
             self.session.connect_account(aid, fetch_version=True)
         self.version_box.hide()

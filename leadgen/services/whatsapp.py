@@ -33,7 +33,7 @@ log = logging.getLogger(__name__)
 
 STATUSES = ("starting", "qr", "connecting", "connected", "logged_out", "error")
 SEND_MODE_KEY = "wa.send_mode"        # 'active' (default) | 'rotate'
-VERSION_FETCH_KEY = "wa.version_fetch"  # 'off' (default) | 'auto': fall back to a GitHub version lookup by itself
+VERSION_FETCH_KEY = "wa.version_fetch"  # 'auto' (default) | 'off': when WhatsApp rejects the pinned version, look up the current one by itself
 SENT_COUNTS_KEY = "wa.sent_counts"    # {"date": "YYYY-MM-DD", "counts": {"<account id>": n}} for per-account caps
 
 
@@ -130,7 +130,7 @@ class WhatsAppSession(QObject):
 
     def connect_account(self, account_id: int, fetch_version: bool = False) -> None:
         """(Re)connect an account. ``fetch_version=True`` is the user's explicit permission for ONE lookup of the
-        current WhatsApp Web version number on GitHub (only needed when WhatsApp rejects the built-in one)."""
+        current WhatsApp Web version number from WhatsApp's own site (only needed when WhatsApp rejects the built-in one)."""
         self._ensure_polling()
         self._cache[account_id] = {**self._cache.get(account_id, {}), "state": "starting", "qr": None,
                                    "detail": "Starting...", "versionOutdated": False}
@@ -138,7 +138,7 @@ class WhatsAppSession(QObject):
         self._submit(self._do_connect, account_id, fetch_version)
 
     def version_fetch_mode(self) -> str:
-        return "auto" if (self.repo.get_setting(VERSION_FETCH_KEY, "off") == "auto") else "off"
+        return "off" if (self.repo.get_setting(VERSION_FETCH_KEY, "auto") == "off") else "auto"
 
     def set_version_fetch_mode(self, mode: str) -> None:
         self.repo.set_setting(VERSION_FETCH_KEY, "auto" if mode == "auto" else "off")

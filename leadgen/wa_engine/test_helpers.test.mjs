@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeJid, decideReconnect, redactId, scrubFields, maskDigits, RingMap, SeqRing, statusName,
-  betterStatus, extractText, mapSendError, createSerialQueue, CODE } from './helpers.js';
+  betterStatus, extractText, mapSendError, createSerialQueue, CODE, parseClientRevision } from './helpers.js';
 
 test('jid normalization', () => {
   assert.equal(normalizeJid('919876543210'), '919876543210@s.whatsapp.net');
@@ -95,4 +95,12 @@ test('version rejected (405) is its own decision, never a blind retry', () => {
   assert.equal(d.delayMs, 0);
   assert.match(d.detail, /one-time/);
   assert.equal(CODE.versionRejected, 405);
+});
+
+test('parseClientRevision reads the WhatsApp Web revision from sw.js text', () => {
+  assert.deepEqual(parseClientRevision('x{\\"client_revision\\":1056547348,\\"y\\":1}'), [2, 3000, 1056547348]);
+  assert.deepEqual(parseClientRevision('{"client_revision":1057616471}'), [2, 3000, 1057616471]);
+  assert.equal(parseClientRevision('client_revision:12'), null);        // implausibly small: not a revision
+  assert.equal(parseClientRevision('no revision here'), null);
+  assert.equal(parseClientRevision(null), null);
 });

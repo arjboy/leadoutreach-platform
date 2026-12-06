@@ -398,7 +398,7 @@ class WaEngine:
                 version_fallback: bool = False) -> dict:
         """Start / resume an account's socket.
 
-        PRIVACY: by default the engine presents its PINNED WhatsApp Web version and never contacts GitHub.
+        PRIVACY: the engine presents its PINNED WhatsApp Web version and only looks up a newer one (web.whatsapp.com) when WhatsApp rejects it.
         ``fetch_version`` = the user explicitly allowed ONE lookup of the current version number now;
         ``version_fallback`` = the user opted in to doing that automatically if WhatsApp rejects the pinned one."""
         body: dict[str, Any] = {"authDir": str(auth_dir)}

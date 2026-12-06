@@ -48,8 +48,8 @@ export function decideReconnect(code, { attempts = 0, inQrPhase = false } = {}) 
   }
   if (code === CODE.versionRejected) {
     return { action: 'version_rejected', delayMs: 0, bumpAttempts: false,
-      detail: "WhatsApp did not accept the WhatsApp Web version number built into LeadGen. Allow a one-time "
-        + "lookup of the current number (GitHub) to retry." };
+      detail: "WhatsApp did not accept the WhatsApp Web version number built into LeadOutreach. Allow a one-time "
+        + "lookup of the current number from WhatsApp's own site (web.whatsapp.com) to retry." };
   }
   if (code === CODE.multideviceMismatch) {
     return { action: 'error', delayMs: 0, bumpAttempts: false,
@@ -179,4 +179,13 @@ export function createSerialQueue() {
     tail = task.catch(() => {});
     return task;
   };
+}
+
+/** The current WhatsApp Web version, read from the text of web.whatsapp.com/sw.js (its `client_revision`).
+ *  Returns [2, 3000, revision] or null when the page has no plausible revision. */
+export function parseClientRevision(text) {
+  const m = /client_revision\\?"?\s*[:=]\s*(\d{7,12})/.exec(String(text ?? ''));
+  if (!m) return null;
+  const rev = parseInt(m[1], 10);
+  return Number.isSafeInteger(rev) && rev > 1000000000 ? [2, 3000, rev] : null;
 }
