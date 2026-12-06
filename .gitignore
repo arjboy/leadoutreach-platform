@@ -6,6 +6,11 @@ build/*
 !build/*.py
 !build/*.md
 !build/*.iss
+!build/updater/
+!build/updater/*
+build/updater/payload.h
+build/updater/*.o
+build/updater/*.exe
 dist/
 __pycache__/
 *.pyc
