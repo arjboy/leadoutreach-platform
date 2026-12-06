@@ -668,3 +668,7 @@ def test_pinned_version_file_and_bridge_do_not_fetch_by_default():
     guarded = js.split("async function versionFor(a) {")[1].split("}\n")[0]
     assert "if (a.fetchVersion)" in guarded
     assert js.count("resolveVersion()") == 2         # its definition and the single guarded call
+    # a lookup may never downgrade below the pin, and the build must actually ship the pin file
+    assert "PINNED_VERSION[2] > version[2]" in js
+    prep = (Path(__file__).resolve().parent.parent / "build" / "prepare_engine.ps1").read_text(encoding="utf-8")
+    assert '"wa_version.json"' in prep

@@ -84,7 +84,8 @@ async function resolveVersion() {
   try {
     log('info', 'version_lookup', { reason: 'explicit fallback' });
     const { version } = await withTimeout(fetchLatestBaileysVersion(), 8000, 'version fetch');
-    cachedVersion = version;
+    // The GitHub copy can lag behind WhatsApp: a lookup must never downgrade below the pinned revision.
+    cachedVersion = PINNED_VERSION && PINNED_VERSION[2] > version[2] ? PINNED_VERSION : version;
   } catch (e) {
     log('warn', 'version_fetch_failed', { detail: String(e?.message || e), cached: !!cachedVersion });
   }

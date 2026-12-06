@@ -30,7 +30,7 @@ New-Item -ItemType Directory -Force (Join-Path $dest "node") | Out-Null
 New-Item -ItemType Directory -Force (Join-Path $dest "wa_engine") | Out-Null
 Copy-Item $Node (Join-Path $dest "node\node.exe")
 
-foreach ($f in "bridge.js", "helpers.js", "package.json", "package-lock.json") {
+foreach ($f in "bridge.js", "helpers.js", "wa_version.json", "package.json", "package-lock.json") {
   Copy-Item (Join-Path $src $f) (Join-Path $dest "wa_engine\$f")
 }
 Push-Location (Join-Path $dest "wa_engine")
