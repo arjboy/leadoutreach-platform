@@ -2,6 +2,10 @@ venv/
 data/
 build/*
 !build/prepare_engine.ps1
+!build/*.ps1
+!build/*.py
+!build/*.md
+!build/*.iss
 dist/
 __pycache__/
 *.pyc
